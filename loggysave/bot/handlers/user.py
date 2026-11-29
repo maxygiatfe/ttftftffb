@@ -6,7 +6,7 @@ from .. import keyboards as k
 from .. import texts
 from ..config import BANNER, GUIDE
 from ..db import Session, touch_user
-from ..media import show
+from ..media import send_photo, show
 
 router = Router()
 
@@ -14,9 +14,13 @@ router = Router()
 @router.message(CommandStart())
 async def start(m: Message):
     async with Session() as s:
-        await touch_user(s, m.from_user)
+        u = await touch_user(s, m.from_user)
         await s.commit()
-    await m.answer(texts.START, reply_markup=k.start_kb())
+    if u.connected:
+        # бот уже подключён: сразу панель управления
+        await send_photo(m.bot, m.chat.id, BANNER, texts.MAIN, k.main_kb(u))
+    else:
+        await m.answer(texts.START, reply_markup=k.start_kb())
 
 
 @router.callback_query(F.data == "start:back")
