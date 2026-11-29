@@ -63,11 +63,12 @@ def back_menu_kb():
     return kb([[btn("Назад", cb="menu:main", style="danger", icon="BACK")]])
 
 
-def premium_kb(origin: str):
-    rows = [
-        [btn(f"{title} — {stars}", cb=f"buy:{code}", style="primary", icon="STARS")]
-        for code, (title, _days, stars) in PLANS.items()
-    ]
+def premium_kb(origin: str, pct: int = 0):
+    rows = []
+    for code, (title, _days, stars) in PLANS.items():
+        price = max(1, round(stars * (100 - pct) / 100))
+        label = f"{title} — {price}" + (f" (−{pct}%)" if pct else "")
+        rows.append([btn(label, cb=f"buy:{code}", style="primary", icon="STARS")])
     rows.append([btn("Промокод", cb="promo", icon="PROMO")])
     back = "start:back" if origin == "start" else "menu:main"
     rows.append([btn("Назад", cb=back, style="danger", icon="BACK")])
