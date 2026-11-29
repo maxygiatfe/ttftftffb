@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import (JSON, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text,
-                        UniqueConstraint, func, select)
+from sqlalchemy import (JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text,
+                        UniqueConstraint, func, select, update)
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -101,6 +101,41 @@ class MessageVersion(Base):
     message_pk: Mapped[int] = mapped_column(PK, ForeignKey("saved_messages.id", ondelete="CASCADE"), index=True)
     text: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Promo(Base):
+    __tablename__ = "promos"
+
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    percent: Mapped[int] = mapped_column(Integer)
+    max_uses: Mapped[int] = mapped_column(Integer, default=0)  # 0 = без лимита
+    used: Mapped[int] = mapped_column(Integer, default=0)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class UserPromo(Base):
+    """Промокод, который пользователь применил и ещё не использовал."""
+
+    __tablename__ = "user_promos"
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    code: Mapped[str] = mapped_column(String(64))
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    plan: Mapped[str] = mapped_column(String(16))
+    method: Mapped[str] = mapped_column(String(16))  # stars | crypto
+    amount: Mapped[float] = mapped_column(Float)
+    currency: Mapped[str] = mapped_column(String(8))  # XTR | USD
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | paid | expired
+    external_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    promo_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 engine = create_async_engine(DATABASE_URL, pool_pre_ping=True)
