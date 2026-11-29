@@ -27,3 +27,6 @@ CRYPTO_ASSETS = os.getenv("CRYPTO_ASSETS", "USDT,TON").strip()   # какие м
 CRYPTO_TESTNET = os.getenv("CRYPTO_TESTNET", "") == "1"          # 1 = тестовая сеть (@CryptoTestnetBot)
 # цены в долларах для крипты (Stars-цены лежат в db.PLANS)
 PRICES_USD = {"week": 0.3, "month": 0.7, "year": 2.3, "forever": 4.0}
+
+PORT = int(os.getenv("PORT", "8080"))
+WEBAPP_DIR = Path(__file__).resolve().parent.parent / "webapp"
