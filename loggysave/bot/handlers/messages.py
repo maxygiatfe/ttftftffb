@@ -61,6 +61,14 @@ async def get_owner(s, bot: Bot, conn_id: str | None) -> User | None:
     res = await s.execute(select(User).where(User.connection_id == conn_id))
     owner = res.scalars().first()
     if owner:
+        if not owner.connected:  # самолечение: пришло событие, значит подключение живо
+            try:
+                conn = await bot.get_business_connection(conn_id)
+                owner.connected = conn.is_enabled
+                if getattr(conn, "rights", None):
+                    owner.rights = conn.rights.model_dump(exclude_none=True)
+            except Exception:
+                pass
         return owner
     try:  # подключение появилось, пока бот был выключен
         conn = await bot.get_business_connection(conn_id)
@@ -68,6 +76,8 @@ async def get_owner(s, bot: Bot, conn_id: str | None) -> User | None:
         return None
     owner = await touch_user(s, conn.user)
     owner.connected, owner.connection_id = conn.is_enabled, conn_id
+    if getattr(conn, "rights", None):
+        owner.rights = conn.rights.model_dump(exclude_none=True)
     return owner
 
 
