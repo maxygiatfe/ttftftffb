@@ -13,6 +13,17 @@ from ..shop import active_promo
 router = Router()
 
 
+@router.message(CommandStart(deep_link=True, magic=F.args == "premium"))
+async def start_premium(m: Message, state: FSMContext):
+    """Ссылка из мини-аппа: t.me/<бот>?start=premium"""
+    await state.clear()
+    async with Session() as s:
+        await touch_user(s, m.from_user)
+        promo = await active_promo(s, m.from_user.id)
+        await s.commit()
+    await send_photo(m.bot, m.chat.id, BANNER, texts.PREMIUM, k.premium_kb("menu", promo.percent if promo else 0))
+
+
 @router.message(CommandStart())
 async def start(m: Message, state: FSMContext):
     await state.clear()
