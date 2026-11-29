@@ -1,5 +1,6 @@
 from aiogram import F, Router
 from aiogram.filters import CommandStart
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as k
@@ -7,12 +8,14 @@ from .. import texts
 from ..config import BANNER, GUIDE
 from ..db import Session, touch_user
 from ..media import send_photo, show
+from ..shop import active_promo
 
 router = Router()
 
 
 @router.message(CommandStart())
-async def start(m: Message):
+async def start(m: Message, state: FSMContext):
+    await state.clear()
     async with Session() as s:
         u = await touch_user(s, m.from_user)
         await s.commit()
@@ -39,13 +42,10 @@ async def guide(c: CallbackQuery):
 @router.callback_query(F.data.startswith("premium:"))
 async def premium(c: CallbackQuery):
     origin = c.data.split(":")[1]
-    await show(c, BANNER, texts.PREMIUM, k.premium_kb(origin))
+    async with Session() as s:
+        promo = await active_promo(s, c.from_user.id)
+    await show(c, BANNER, texts.PREMIUM, k.premium_kb(origin, promo.percent if promo else 0))
     await c.answer()
-
-
-@router.callback_query(F.data.startswith("buy:") | (F.data == "promo"))
-async def buy_stub(c: CallbackQuery):
-    await c.answer("Оплата подключается на следующем шаге", show_alert=True)
 
 
 @router.callback_query(F.data == "menu:main")
