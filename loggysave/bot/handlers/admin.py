@@ -6,9 +6,10 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy import func, select
 
 from ..config import ADMIN_IDS
-from ..db import PLANS, Session, User, find_user, grant_premium, now, revoke_premium
+from ..db import PLANS, Promo, Session, User, find_user, grant_premium, now, revoke_premium
 from ..emoji import te
 from ..keyboards import btn, kb
+from ..shop import norm_code
 
 
 class IsAdmin(BaseFilter):
@@ -32,6 +33,7 @@ def panel_kb():
         [btn("Статистика", cb="adm:stats", style="primary", icon="STATS")],
         [btn("Выдать Premium", cb="adm:give", style="success", icon="PLUS"), btn("Забрать Premium", cb="adm:revoke", style="danger", icon="MINUS")],
         [btn("Найти пользователя", cb="adm:find", icon="CHATS")],
+        [btn("Промокоды", cb="adm:promos", icon="PROMO")],
     ])
 
 
@@ -42,7 +44,7 @@ def plans_kb():
 
 
 CANCEL_KB = kb([[btn("Отмена", cb="adm:cancel", style="danger")]])
-PANEL = f"{te('TOOLS', '🛠')} <b>Админ-панель LoggySave</b>\n\nКоманды: /give &lt;id|@username&gt; &lt;week|month|year|forever&gt;, /revoke &lt;id|@username&gt;"
+PANEL = f"{te('TOOLS', '🛠')} <b>Админ-панель LoggySave</b>\n\nКоманды: /give &lt;id|@username&gt; &lt;week|month|year|forever&gt;, /revoke &lt;id|@username&gt;\n/promo_add &lt;код&gt; &lt;процент&gt; [лимит], /promo_del &lt;код&gt;, /promos"
 
 
 def card(u: User) -> str:
@@ -171,8 +173,63 @@ async def revoke_cmd(m: Message, command: CommandObject, bot: Bot):
     async with Session() as s:
         u = await find_user(s, command.args or "")
         if u is None:
-            return await m.answer("Формат: /revoke &lt;id|@username&gt;")
+            return await m.answer("Формат: /revoke &lt;id|@username&gt;\n/promo_add &lt;код&gt; &lt;процент&gt; [лимит], /promo_del &lt;код&gt;, /promos")
         revoke_premium(u)
         await s.commit()
     await m.answer(f"{te('OK', '✅')} Premium снят\n\n{card(u)}")
     await notify(bot, u.id, "Ваш Premium был отключён администратором.")
+
+
+def promos_text(items: list[Promo]) -> str:
+    if not items:
+        return "Промокодов пока нет."
+    lines = [
+        f"<code>{p.code}</code> −{p.percent}% · использовано {p.used}/{p.max_uses or '∞'} · {'вкл' if p.active else 'выкл'}"
+        for p in items
+    ]
+    return "<b>Промокоды</b>\n\n" + "\n".join(lines)
+
+
+async def all_promos() -> list[Promo]:
+    async with Session() as s:
+        return list((await s.execute(select(Promo).order_by(Promo.code))).scalars().all())
+
+
+@router.callback_query(F.data == "adm:promos")
+async def promos_cb(c: CallbackQuery):
+    text = promos_text(await all_promos()) + "\n\n/promo_add &lt;код&gt; &lt;процент&gt; [лимит]\n/promo_del &lt;код&gt;"
+    await c.message.edit_text(text, reply_markup=panel_kb())
+    await c.answer()
+
+
+@router.message(Command("promos"))
+async def promos_cmd(m: Message):
+    await m.answer(promos_text(await all_promos()))
+
+
+@router.message(Command("promo_add"))
+async def promo_add(m: Message, command: CommandObject):
+    args = (command.args or "").split()
+    if len(args) < 2 or not args[1].isdigit() or not 1 <= int(args[1]) <= 99:
+        return await m.answer("Формат: /promo_add &lt;код&gt; &lt;процент 1-99&gt; [лимит использований]")
+    code, pct = norm_code(args[0]), int(args[1])
+    limit = int(args[2]) if len(args) > 2 and args[2].isdigit() else 0
+    async with Session() as s:
+        p = await s.get(Promo, code)
+        if p:
+            p.percent, p.max_uses, p.active = pct, limit, True
+        else:
+            s.add(Promo(code=code, percent=pct, max_uses=limit, used=0, active=True))
+        await s.commit()
+    await m.answer(f"{te('OK', '✅')} Промокод <code>{code}</code>: −{pct}%, лимит {limit or '∞'}")
+
+
+@router.message(Command("promo_del"))
+async def promo_del(m: Message, command: CommandObject):
+    async with Session() as s:
+        p = await s.get(Promo, norm_code(command.args or ""))
+        if p is None:
+            return await m.answer("Такого промокода нет.")
+        p.active = False
+        await s.commit()
+    await m.answer(f"{te('OK', '✅')} Промокод <code>{p.code}</code> отключён")
