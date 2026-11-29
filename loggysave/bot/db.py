@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, String, func, select
+from sqlalchemy import (JSON, BigInteger, Boolean, DateTime, ForeignKey, Index, Integer, String, Text,
+                        UniqueConstraint, func, select)
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -52,6 +53,54 @@ class User(Base):
         if self.premium_until and self.premium_until > now():
             return f"Premium активен до {self.premium_until:%d.%m.%Y}"
         return "Premium не активен"
+
+
+PK = BigInteger().with_variant(Integer, "sqlite")
+
+
+class BusinessChat(Base):
+    """Диалог владельца бота с собеседником (для списка «Мои чаты»)."""
+
+    __tablename__ = "business_chats"
+
+    owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    name: Mapped[str] = mapped_column(String(256), default="")
+    username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class SavedMessage(Base):
+    __tablename__ = "saved_messages"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "chat_id", "message_id", name="uq_saved_msg"),
+        Index("ix_saved_owner_chat_date", "owner_id", "chat_id", "date"),
+    )
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger)
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    sender_id: Mapped[int] = mapped_column(BigInteger)
+    sender_name: Mapped[str] = mapped_column(String(256), default="")
+    is_outgoing: Mapped[bool] = mapped_column(Boolean, default=False)  # отправил сам владелец
+    content_type: Mapped[str] = mapped_column(String(32), default="text")
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    file_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    date: Mapped[datetime] = mapped_column(DateTime, default=now)
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class MessageVersion(Base):
+    """Предыдущие версии текста отредактированного сообщения."""
+
+    __tablename__ = "message_versions"
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
+    message_pk: Mapped[int] = mapped_column(PK, ForeignKey("saved_messages.id", ondelete="CASCADE"), index=True)
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 engine = create_async_engine(DATABASE_URL, pool_pre_ping=True)
