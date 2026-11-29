@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Мои чаты</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<main id="app">
+  <section id="v-list" class="view">
+    <header class="bar">
+      <h1>Мои чаты</h1>
+      <div class="search"><input id="q" type="search" placeholder="Поиск" autocomplete="off"></div>
+    </header>
+    <div id="list" class="scroll"><div class="empty">Загрузка…</div></div>
+  </section>
+
+  <section id="v-chat" class="view off-right">
+    <header class="bar chat-bar">
+      <button id="back" class="icon-btn" aria-label="Назад">‹</button>
+      <div id="c-av" class="avatar"></div>
+      <div class="who"><b id="c-name"></b><span id="c-sub"></span></div>
+    </header>
+    <div id="thread" class="scroll"></div>
+  </section>
+
+  <section id="v-lock" class="view off-fade">
+    <div class="lock">
+      <div class="lock-ico"><i></i><i></i><i></i></div>
+      <h2 id="lock-title">Пока нет переписок</h2>
+      <p id="lock-text"></p>
+      <button id="lock-btn" class="cta">Получить Premium</button>
+    </div>
+  </section>
+
+  <div id="sheet-bg"></div>
+  <div id="sheet"></div>
+  <div id="lightbox"></div>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
