@@ -13,6 +13,7 @@ from .config import ADMIN_IDS, BOT_TOKEN, CRYPTO_TOKEN, DATABASE_URL
 from .db import init_db
 from .handlers import admin, business, messages, payments, user
 from .shop import crypto_watcher, seed_promos
+from .web import start_web
 
 
 async def main() -> None:
@@ -24,6 +25,7 @@ async def main() -> None:
     dp.include_routers(admin.router, business.router, messages.router, payments.router, user.router)
     await bot.set_my_commands([BotCommand(command="start", description="Панель управления")])
     await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    await start_web(bot)
     await bot.delete_webhook(drop_pending_updates=False)
     if DATABASE_URL.startswith("sqlite") and os.getenv("RAILWAY_ENVIRONMENT"):
         # SQLite на Railway стирается при каждом деплое: пользователи «забывают» подключение
