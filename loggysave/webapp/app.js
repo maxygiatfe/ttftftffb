@@ -3,8 +3,10 @@
   if (tg) {
     tg.ready();
     tg.expand();
-    try { tg.setHeaderColor("secondary_bg_color"); } catch (e) {}
+    try { tg.setHeaderColor("#160e2a"); tg.setBackgroundColor("#120c20"); } catch (e) {}
+    try { tg.disableVerticalSwipes(); } catch (e) {}  // чтобы скролл чата не сворачивал мини-апп
   }
+  const buzz = () => { try { tg && tg.HapticFeedback.impactOccurred("light"); } catch (e) {} };
   const AUTH = (tg && tg.initData) || "";
   const $ = (s) => document.querySelector(s);
 
@@ -70,6 +72,8 @@
     views.list.classList.toggle("off-right", false);
     views.chat.classList.toggle("off-right", name !== "chat");
     views.lock.classList.toggle("off-fade", name !== "lock");
+    $("#app").classList.toggle("in-chat", name === "chat");
+    $("#app").classList.toggle("locked", name === "lock");
     if (tg) {
       if (name === "chat") tg.BackButton.show(); else tg.BackButton.hide();
     }
@@ -104,7 +108,8 @@
     box.replaceChildren();
     const items = state.chats.filter((c) => !q || (c.name || "").toLowerCase().includes(q) || (c.username || "").toLowerCase().includes(q));
     if (!items.length) {
-      box.append(h("div", { class: "empty" }, q ? "Ничего не найдено" : "Пока нет переписок"));
+      box.append(h("div", { class: "empty" },
+        h("img", { src: "/static/img/grinch.webp", alt: "" }), q ? "Ничего не найдено" : "Пока нет переписок"));
       return;
     }
     items.forEach((c, i) => {
@@ -197,6 +202,7 @@
   }
 
   async function openChat(c) {
+    buzz();
     state.cur = c;
     state.msgs = [];
     paint($("#c-av"), c.name || c.username);

@@ -3,18 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="color-scheme" content="dark">
 <title>Мои чаты</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/style.css?v=ny1">
 </head>
 <body>
 <main id="app">
   <section id="v-list" class="view">
     <header class="bar">
-      <h1>Мои чаты</h1>
+      <div class="garland"></div>
+      <div class="top">
+        <h1>Мои чаты</h1>
+        <span id="ny" class="pill"></span>
+        <button id="snow-btn" class="snow-btn" aria-label="Снег">❄</button>
+      </div>
       <div class="search"><input id="q" type="search" placeholder="Поиск" autocomplete="off"></div>
     </header>
-    <div id="list" class="scroll"><div class="empty">Загрузка…</div></div>
+    <div id="list" class="scroll">
+      <div class="empty"><img class="spin" src="/static/img/peppermint.webp" alt=""><span>Загрузка…</span></div>
+    </div>
   </section>
 
   <section id="v-chat" class="view off-right">
@@ -28,7 +36,10 @@
 
   <section id="v-lock" class="view off-fade">
     <div class="lock">
-      <div class="lock-ico"><i></i><i></i><i></i></div>
+      <div class="hero-wrap">
+        <img class="hero" src="/static/img/gingerbread.webp" alt="">
+        <i class="sp s1">✦</i><i class="sp s2">✦</i><i class="sp s3">✦</i>
+      </div>
       <h2 id="lock-title">Пока нет переписок</h2>
       <p id="lock-text"></p>
       <button id="lock-btn" class="cta">Получить Premium</button>
@@ -39,6 +50,8 @@
   <div id="sheet"></div>
   <div id="lightbox"></div>
 </main>
-<script src="/static/app.js"></script>
+<canvas id="snow"></canvas>
+<script src="/static/winter.js?v=ny1"></script>
+<script src="/static/app.js?v=ny1"></script>
 </body>
 </html>
