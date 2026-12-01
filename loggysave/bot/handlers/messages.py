@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from .. import helpers, keyboards as k
 from ..db import AutoReplyLog, BusinessChat, MessageVersion, SavedMessage, Session, User, now, touch_user
-from ..stats import owner_stats
+from ..stats import chat_stats, owner_stats
 
 router = Router()
 log = logging.getLogger(__name__)
@@ -145,33 +145,45 @@ async def autoreply_for(s, owner: User, m: Message) -> str | None:
     return owner.autoreply_text
 
 
-@router.business_message(F.text.regexp(r"^\.(нг|итог)$", flags=re.IGNORECASE))
+@router.business_message(F.text.regexp(r"^\.(нг|итог|наша\s+стата|команды)\s*$", flags=re.IGNORECASE))
 async def on_command(m: Message, bot: Bot):
-    """Команды владельца прямо в чатах: .нг и .итог. Команда удаляется, вместо неё уходит результат."""
+    """Команды владельца прямо в чатах: .нг, .итог, .наша стата, .команды. Команда удаляется, вместо неё уходит результат."""
+    to_owner = False
     async with Session() as s:
         owner = await get_owner(s, bot, m.business_connection_id)
         if owner is None or not m.from_user or m.from_user.id != owner.id:
             raise SkipHandler  # чужое сообщение: обычная обработка
         today = date.today()
-        if m.text.strip().lower() == ".нг":
+        cmd = re.sub(r"\s+", " ", m.text.strip().lower())
+        if cmd == ".нг":
             text = helpers.newyear_text(today)
-        else:
+        elif cmd == ".итог":
             st = await owner_stats(s, owner.id, since=datetime(today.year, 1, 1))
             text = helpers.year_summary(st, today.year)
+        elif cmd == ".наша стата":
+            text = helpers.chat_summary(await chat_stats(s, owner.id, m.chat.id))
+        else:  # .команды: список уходит только владельцу, в чат с собеседником ничего не пишем
+            text, to_owner = helpers.chat_commands_text(), True
         await s.commit()
     # сначала отправляем результат (если не вышло, команда останется в чате), потом удаляем команду
     try:
         try:
-            await bot.send_message(m.chat.id, text, business_connection_id=m.business_connection_id)
+            await _send_command_result(bot, m, owner.id, text, to_owner)
         except Exception:  # например, не приняли премиум-эмодзи: пробуем без них
-            plain = re.sub(r"</?tg-emoji[^>]*>", "", text)
-            await bot.send_message(m.chat.id, plain, business_connection_id=m.business_connection_id)
+            await _send_command_result(bot, m, owner.id, re.sub(r"</?tg-emoji[^>]*>", "", text), to_owner)
     except Exception:
         return log.exception("не удалось отправить результат команды")
     try:
         await bot.delete_business_messages(m.business_connection_id, [m.message_id])
     except Exception:
         log.info("не удалось удалить команду (нужно право «удалять свои сообщения»)")
+
+
+async def _send_command_result(bot: Bot, m: Message, owner_id: int, text: str, to_owner: bool) -> None:
+    if to_owner:
+        await bot.send_message(owner_id, text)
+    else:
+        await bot.send_message(m.chat.id, text, business_connection_id=m.business_connection_id)
 
 
 @router.business_message()

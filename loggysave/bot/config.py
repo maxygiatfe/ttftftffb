@@ -34,6 +34,7 @@ PRICES_RUB = {"week": 100, "month": 299, "year": 599, "forever": 1399}
 PRIVACY_URL = (os.getenv("PRIVACY_URL") or "https://telegra.ph/POLITIKA-KONFIDENCIALNOSTI-08-12-99").strip()
 TERMS_URL = (os.getenv("TERMS_URL") or "https://telegra.ph/PUBLICHNAYA-OFERTA-08-12-15").strip()
 
-SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "").strip()  # например @my_support: показывается в /paysupport
+SUPPORT_CONTACT = (os.getenv("SUPPORT_CONTACT") or "@cryptopuo").strip()  # показывается в /paysupport
+SUPPORT_URL = f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}" if SUPPORT_CONTACT else ""
 PORT = int(os.getenv("PORT", "8080"))
 WEBAPP_DIR = Path(__file__).resolve().parent.parent / "webapp"

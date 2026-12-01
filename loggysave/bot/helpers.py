@@ -75,3 +75,59 @@ def tariffs_text(plans: dict, usd: dict, rub: dict) -> str:
         f"{te('STARS', '⭐')} Telegram Stars и криптовалюта (CryptoBot). СБП и карты подключаются.\n"
         "Вопросы по оплате: /paysupport"
     )
+
+
+def commands_menu_text() -> str:
+    return (
+        f"{te('COMMANDS', '📋')} <b>КОМАНДЫ</b>\n\n"
+        "<blockquote>Чтобы посмотреть команды прямо в чате, напишите в личной переписке <code>.команды</code></blockquote>\n\n"
+        "Выберите, где нужна команда:"
+    )
+
+
+def chat_commands_text() -> str:
+    return (
+        f"{te('CHAT_CMDS', '💬')} <b>КОМАНДЫ В ЧАТАХ ЛС</b>\n\n"
+        "<code>.нг</code> — сколько дней до Нового года\n\n"
+        "<code>.итог</code> — ваши итоги года в LoggySave\n\n"
+        "<code>.наша стата</code> — статистика этой переписки\n\n"
+        "<code>.команды</code> — прислать этот список вам в бот\n\n"
+        "<blockquote>Команды пишите с точкой в начале, в личных сообщениях. Результат (кроме .команды) увидит и собеседник. "
+        "Чтобы сама команда исчезала, выдайте боту право «удалять свои» сообщения.</blockquote>"
+    )
+
+
+def bot_commands_text() -> str:
+    return (
+        f"{te('BOT_CMDS', '🤖')} <b>КОМАНДЫ В БОТЕ</b>\n\n"
+        "/start — главное меню\n"
+        "/commands — список команд\n"
+        "/tariffs — тарифы\n"
+        "/paysupport — поддержка по оплате\n"
+        "/privacy и /terms — документы\n"
+        "/delete_my_data — удалить мои данные\n\n"
+        "<code>.итог</code> — личный итог года\n\n"
+        "<code>.статистика</code> — ваша статистика\n\n"
+        "<blockquote>Эти команды пишите прямо в чат с ботом.</blockquote>"
+    )
+
+
+def my_stats_text(st: dict) -> str:
+    return (
+        f"{te('STATS', '📊')} <b>Ваша статистика</b>\n\n"
+        f"Сообщений сохранено: {st['saved']}\n"
+        f"— ваших: {st['mine']}\n"
+        f"— от собеседников: {st['theirs']}\n"
+        f"Удалённых поймано: {st['deleted']}\n"
+        f"Правок поймано: {st['edits']}\n"
+        f"В «Мои важные»: {st['bookmarks']}"
+    )
+
+
+def chat_summary(st: dict) -> str:
+    since = f"\nПереписка с {st['first']:%d.%m.%Y}" if st.get("first") else ""
+    return (
+        f"{te('STATS', '📊')} <b>Наша статистика</b>\n\n"
+        f"Сообщений: {st['total']} (ваших {st['mine']}, собеседника {st['total'] - st['mine']})\n"
+        f"Удалено: {st['deleted']} · изменено: {st['edits']}{since}"
+    )

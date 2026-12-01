@@ -2,7 +2,8 @@
 import asyncio
 import html
 import logging
-from datetime import timedelta
+import re
+from datetime import datetime, timedelta
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command
@@ -13,11 +14,12 @@ from sqlalchemy import delete, select
 
 from .. import keyboards as k
 from .. import secure
-from ..config import BANNER, PRICES_RUB, PRICES_USD, PRIVACY_URL, SUPPORT_CONTACT, TERMS_URL
+from ..config import BANNER, PRICES_RUB, PRICES_USD, PRIVACY_URL, SUPPORT_CONTACT, SUPPORT_URL, TERMS_URL
 from ..db import (PLANS, AutoReplyLog, Bookmark, BusinessChat, MessageVersion, Payment, SavedMessage, Session, User,
                   now, touch_user)
 from ..emoji import te
-from ..helpers import achievements, achievements_text, tariffs_text
+from ..helpers import (achievements, achievements_text, bot_commands_text, chat_commands_text, commands_menu_text,
+                       my_stats_text, tariffs_text, year_summary)
 from ..media import send_photo, show
 from ..stats import owner_stats
 
@@ -114,20 +116,43 @@ async def achievements_menu(c: CallbackQuery):
 
 # ───────────────────────── Команды ─────────────────────────
 
-COMMANDS_TEXT = (
-    f"{te('COMMANDS', '📋')} <b>Команды</b>\n\n"
-    "Напишите команду в любом чате с собеседником: бот заменит её результатом.\n\n"
-    "<blockquote><code>.нг</code> — сколько дней до Нового года\n"
-    "<code>.итог</code> — ваши итоги года в LoggySave</blockquote>\n\n"
-    "Чтобы сама команда исчезала из чата, выдайте боту право «удалять свои» сообщения. "
-    "Результат увидит и собеседник."
-)
+def commands_kb():
+    return k.kb([
+        [k.btn("Команды в чатах ЛС", cb="cmd:chats", icon="CHAT_CMDS")],
+        [k.btn("Команды в боте", cb="cmd:bot", icon="BOT_CMDS")],
+        [back_btn()],
+    ])
 
 
 @router.callback_query(F.data == "menu:commands")
 async def commands_menu(c: CallbackQuery):
-    await show(c, BANNER, COMMANDS_TEXT, k.kb([[back_btn()]]))
+    await show(c, BANNER, commands_menu_text(), commands_kb())
     await c.answer()
+
+
+@router.callback_query(F.data.in_({"cmd:chats", "cmd:bot"}))
+async def commands_section(c: CallbackQuery):
+    text = chat_commands_text() if c.data == "cmd:chats" else bot_commands_text()
+    await show(c, BANNER, text, k.kb([[back_btn("menu:commands")]]))
+    await c.answer()
+
+
+@router.message(Command("commands"))
+async def commands_cmd(m: Message):
+    await send_photo(m.bot, m.chat.id, BANNER, commands_menu_text(), commands_kb())
+
+
+@router.message(F.chat.type == "private", F.text.regexp(r"^\.(итог|статистика)\s*$", flags=re.IGNORECASE))
+async def dot_commands_in_bot(m: Message):
+    """Команды прямо в чате с ботом: .итог и .статистика."""
+    async with Session() as s:
+        if m.text.strip().lower() == ".итог":
+            year = datetime.now().year
+            st = await owner_stats(s, m.from_user.id, since=datetime(year, 1, 1))
+            text = year_summary(st, year)
+        else:
+            text = my_stats_text(await owner_stats(s, m.from_user.id))
+    await m.answer(text)
 
 
 # ───────────────────────── Автоответчик ─────────────────────────
@@ -244,7 +269,7 @@ async def tariffs_cmd(m: Message):
 @router.callback_query(F.data.startswith("tariffs:"))
 async def tariffs_cb(c: CallbackQuery):
     origin = c.data.split(":")[1]
-    await show(c, BANNER, tariffs_screen(), k.kb([*k.docs_rows(), [back_btn(f"premium:{origin}")]]))
+    await show(c, BANNER, tariffs_screen(), k.kb([*k.docs_rows(), *([[k.btn("Поддержка", url=SUPPORT_URL)]] if SUPPORT_URL else []), [back_btn(f"premium:{origin}")]]))
     await c.answer()
 
 
@@ -295,7 +320,8 @@ async def paysupport(m: Message):
     await m.answer(
         "<b>Поддержка по оплате</b>\n\n"
         f"Если деньги списались, а Premium не включился, или нужен возврат, напишите {contact} и укажите номер платежа.\n\n"
-        f"<b>Ваши последние платежи:</b>\n{lines}"
+        f"<b>Ваши последние платежи:</b>\n{lines}",
+        reply_markup=k.kb([[k.btn("Написать в поддержку", url=SUPPORT_URL)]]) if SUPPORT_URL else None,
     )
 
 
