@@ -26,7 +26,14 @@ CRYPTO_TOKEN = os.getenv("CRYPTOBOT_TOKEN", "").strip()          # токен и
 CRYPTO_ASSETS = os.getenv("CRYPTO_ASSETS", "USDT,TON").strip()   # какие монеты принимаем
 CRYPTO_TESTNET = os.getenv("CRYPTO_TESTNET", "") == "1"          # 1 = тестовая сеть (@CryptoTestnetBot)
 # цены в долларах для крипты (Stars-цены лежат в db.PLANS)
-PRICES_USD = {"week": 0.3, "month": 0.7, "year": 2.3, "forever": 4.0}
+PRICES_USD = {"week": 1.1, "month": 3.3, "year": 6.6, "forever": 15.5}  # для оплаты криптой
+# Цены в рублях (показываются в тарифах и на кнопках оплаты)
+PRICES_RUB = {"week": 100, "month": 299, "year": 599, "forever": 1399}
 
+# Документы (должны быть доступны всегда): по умолчанию шаблоны от RollyPay, замените на свои страницы
+PRIVACY_URL = (os.getenv("PRIVACY_URL") or "https://telegra.ph/POLITIKA-KONFIDENCIALNOSTI-08-12-99").strip()
+TERMS_URL = (os.getenv("TERMS_URL") or "https://telegra.ph/PUBLICHNAYA-OFERTA-08-12-15").strip()
+
+SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "").strip()  # например @my_support: показывается в /paysupport
 PORT = int(os.getenv("PORT", "8080"))
 WEBAPP_DIR = Path(__file__).resolve().parent.parent / "webapp"

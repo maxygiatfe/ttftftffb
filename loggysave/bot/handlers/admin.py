@@ -1,15 +1,28 @@
+import asyncio
+import html
+import logging
+import platform
+from datetime import datetime, timedelta
+
 from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import BaseFilter, Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
-from ..config import ADMIN_IDS
-from ..db import PLANS, Promo, Session, User, find_user, grant_premium, now, revoke_premium
+from .. import secure
+from ..config import ADMIN_IDS, BOT_USERNAME, CRYPTO_TOKEN, PRIVACY_URL, SUPPORT_CONTACT, TERMS_URL, WEBAPP_URL
+from ..db import (PLANS, Payment, Promo, SavedMessage, Session, User, engine, find_user, grant_premium, now,
+                  revoke_premium)
 from ..emoji import te
 from ..keyboards import btn, kb
 from ..shop import norm_code
+
+log = logging.getLogger(__name__)
+STARTED = now()
+PAGE = 8
 
 
 class IsAdmin(BaseFilter):
@@ -26,15 +39,26 @@ class Form(StatesGroup):
     give = State()
     revoke = State()
     find = State()
+    dm = State()           # сообщение конкретному пользователю
+    promo_new = State()    # создание промокода
+    bc_msg = State()       # ждём сообщение для рассылки
+    bc_confirm = State()   # подтверждение рассылки
 
+
+# ───────────── общие куски ─────────────
 
 def panel_kb():
     return kb([
-        [btn("Статистика", cb="adm:stats", style="primary", icon="STATS")],
+        [btn("Статистика", cb="adm:stats", style="primary", icon="STATS"), btn("Платежи", cb="adm:pay:0", style="primary", icon="STARS")],
+        [btn("Пользователи", cb="adm:us:all:0", icon="PROFILE"), btn("Найти", cb="adm:find", icon="CHATS")],
+        [btn("Рассылка", cb="adm:bc", style="success", icon="NOTIFY"), btn("Промокоды", cb="adm:promos", icon="PROMO")],
         [btn("Выдать Premium", cb="adm:give", style="success", icon="PLUS"), btn("Забрать Premium", cb="adm:revoke", style="danger", icon="MINUS")],
-        [btn("Найти пользователя", cb="adm:find", icon="CHATS")],
-        [btn("Промокоды", cb="adm:promos", icon="PROMO")],
+        [btn("Система", cb="adm:sys", icon="TOOLS"), btn("Команды", cb="adm:cmds", icon="COMMANDS")],
     ])
+
+
+def back_panel_row():
+    return [btn("В панель", cb="adm:cancel", style="danger", icon="BACK")]
 
 
 def plans_kb():
@@ -44,14 +68,35 @@ def plans_kb():
 
 
 CANCEL_KB = kb([[btn("Отмена", cb="adm:cancel", style="danger")]])
-PANEL = f"{te('TOOLS', '🛠')} <b>Админ-панель LoggySave</b>\n\nКоманды: /give &lt;id|@username&gt; &lt;week|month|year|forever&gt;, /revoke &lt;id|@username&gt;\n/promo_add &lt;код&gt; &lt;процент&gt; [лимит], /promo_del &lt;код&gt;, /promos"
+PANEL = f"{te('TOOLS', '🛠')} <b>Админ-панель LoggySave</b>\n\nВыберите раздел."
+COMMANDS = (
+    f"{te('COMMANDS', '📋')} <b>Команды админа</b>\n\n"
+    "/admin — панель\n"
+    "/user &lt;id|@username&gt; — карточка пользователя\n"
+    "/give &lt;id|@username&gt; &lt;week|month|year|forever&gt;\n"
+    "/revoke &lt;id|@username&gt;\n"
+    "/ban, /unban &lt;id|@username&gt;\n"
+    "/promo_add &lt;код&gt; &lt;процент&gt; [лимит], /promo_del &lt;код&gt;, /promos\n"
+    "/refund &lt;номер платежа&gt; — вернуть звёзды\n"
+    "/broadcast &lt;текст&gt; — быстрая рассылка всем"
+)
+
+
+def esc(s) -> str:
+    return html.escape(str(s or ""))
+
+
+def prem_expr():
+    """Активный Premium (NULL в базе не ломает условие)."""
+    return or_(User.premium_forever.is_(True), func.coalesce(User.premium_until, datetime(1970, 1, 1)) > now())
 
 
 def card(u: User) -> str:
-    uname = f"@{u.username}" if u.username else "—"
+    uname = f"@{esc(u.username)}" if u.username else "—"
     return (
-        f"<b>{u.first_name or 'Без имени'}</b> {uname}\nID <code>{u.id}</code>\n"
+        f"<b>{esc(u.first_name) or 'Без имени'}</b> {uname}\nID <code>{u.id}</code>\n"
         f"{u.premium_label}\nПодключён: {'да' if u.connected else 'нет'}"
+        + ("\n🚫 Заблокирован" if u.banned else "")
     )
 
 
@@ -60,6 +105,14 @@ async def notify(bot: Bot, uid: int, text: str):
         await bot.send_message(uid, text)
     except Exception:
         pass
+
+
+async def edit(c: CallbackQuery, text: str, markup=None):
+    try:
+        await c.message.edit_text(text, reply_markup=markup)
+    except TelegramBadRequest as e:
+        if "not modified" not in str(e):
+            raise
 
 
 @router.message(Command("admin"))
@@ -71,31 +124,252 @@ async def admin(m: Message, state: FSMContext):
 @router.callback_query(F.data == "adm:cancel")
 async def cancel(c: CallbackQuery, state: FSMContext):
     await state.clear()
-    await c.message.edit_text(PANEL, reply_markup=panel_kb())
+    await edit(c, PANEL, panel_kb())
     await c.answer()
+
+
+@router.callback_query(F.data == "adm:cmds")
+async def cmds(c: CallbackQuery):
+    await edit(c, COMMANDS, kb([back_panel_row()]))
+    await c.answer()
+
+
+# ───────────── статистика ─────────────
+
+async def stats_text() -> str:
+    async with Session() as s:
+        async def users(*w):
+            return await s.scalar(select(func.count()).select_from(User).where(*w)) or 0
+
+        t = now()
+        day0 = t.replace(hour=0, minute=0, second=0, microsecond=0)
+        total = await users()
+        new_today = await users(User.created_at >= day0)
+        new_week = await users(User.created_at >= t - timedelta(days=7))
+        new_month = await users(User.created_at >= t - timedelta(days=30))
+        connected = await users(User.connected.is_(True))
+        premium = await users(prem_expr())
+        banned = await users(User.banned.is_(True))
+        saved = await s.scalar(select(func.count()).select_from(SavedMessage)) or 0
+        caught = await s.scalar(select(func.count()).select_from(SavedMessage).where(SavedMessage.deleted_at.is_not(None))) or 0
+
+        async def revenue(since=None):
+            q = select(Payment.method, func.count(), func.coalesce(func.sum(Payment.amount), 0)).where(Payment.status == "paid")
+            if since is not None:
+                q = q.where(Payment.paid_at >= since)
+            return {m: (n, a) for m, n, a in (await s.execute(q.group_by(Payment.method))).all()}
+
+        total_rev, month_rev = await revenue(), await revenue(t - timedelta(days=30))
+
+    def money(rev):
+        st, cr = rev.get("stars", (0, 0)), rev.get("crypto", (0, 0))
+        return f"{int(st[1])} ⭐ ({st[0]} шт.) · ${cr[1]:.2f} ({cr[0]} шт.)"
+
+    conv = f"{premium / total * 100:.1f}%" if total else "—"
+    return (
+        f"{te('STATS', '📊')} <b>Статистика</b>\n\n"
+        f"<b>Пользователи</b>\nВсего: {total}\nНовых: сегодня {new_today} · за 7 дней {new_week} · за 30 дней {new_month}\n"
+        f"Подключили бота: {connected}\nС Premium: {premium} (конверсия {conv})\nЗаблокировано: {banned}\n\n"
+        f"<b>Сообщения</b>\nСохранено: {saved}\nПоймано удалённых: {caught}\n\n"
+        f"<b>Оплаты</b>\nВсего: {money(total_rev)}\nЗа 30 дней: {money(month_rev)}"
+    )
 
 
 @router.callback_query(F.data == "adm:stats")
 async def stats(c: CallbackQuery):
-    async with Session() as s:
-        count = lambda *w: s.scalar(select(func.count()).select_from(User).where(*w))  # noqa: E731
-        total = await count()
-        connected = await count(User.connected.is_(True))
-        premium = await count((User.premium_forever.is_(True)) | (User.premium_until > now()))
-        today = await count(User.created_at >= now().replace(hour=0, minute=0, second=0, microsecond=0))
-    await c.message.edit_text(
-        f"{te('STATS', '📊')} <b>Статистика</b>\n\nВсего: {total}\nПодключили бота: {connected}\n"
-        f"С Premium: {premium}\nНовых сегодня: {today}",
-        reply_markup=panel_kb(),
-    )
+    await edit(c, await stats_text(), kb([[btn("Обновить", cb="adm:stats", icon="STATS")], back_panel_row()]))
     await c.answer()
 
+
+@router.message(Command("stats"))
+async def stats_cmd(m: Message):
+    await m.answer(await stats_text(), reply_markup=kb([back_panel_row()]))
+
+
+# ───────────── система ─────────────
+
+@router.callback_query(F.data == "adm:sys")
+async def system(c: CallbackQuery):
+    db = engine.dialect.name
+    up = now() - STARTED
+    ok = lambda v: "да" if v else "нет"  # noqa: E731
+    warn = "\n⚠️ SQLite: база пропадёт при деплое. Подключите PostgreSQL." if db == "sqlite" else ""
+    text = (
+        f"{te('TOOLS', '🛠')} <b>Система</b>\n\n"
+        f"Бот: @{esc(BOT_USERNAME)}\nАптайм: {up.days} д {up.seconds // 3600} ч {up.seconds % 3600 // 60} мин\n"
+        f"Python {platform.python_version()}\n\n"
+        f"База: {db}{warn}\nШифрование текстов: {ok(secure.ENABLED)}\n"
+        f"CryptoBot подключён: {ok(CRYPTO_TOKEN)}\nМини-апп (WEBAPP_URL): {ok(WEBAPP_URL)}\n"
+        f"Контакт поддержки: {esc(SUPPORT_CONTACT) or 'не задан'}\n"
+        f"Политика: {ok(PRIVACY_URL)} · Соглашение: {ok(TERMS_URL)}"
+    )
+    await edit(c, text, kb([[btn("Обновить", cb="adm:sys", icon="TOOLS")], back_panel_row()]))
+    await c.answer()
+
+
+# ───────────── пользователи ─────────────
+
+FILTERS = {"all": "Все", "premium": "Premium", "connected": "Подкл.", "banned": "Блок"}
+
+
+def user_filter(kind: str):
+    return {"all": [], "premium": [prem_expr()], "connected": [User.connected.is_(True)], "banned": [User.banned.is_(True)]}[kind]
+
+
+@router.callback_query(F.data.startswith("adm:us:"))
+async def users_list(c: CallbackQuery):
+    _, _, kind, page = c.data.split(":")
+    page = int(page)
+    if kind not in FILTERS:
+        return await c.answer()
+    async with Session() as s:
+        total = await s.scalar(select(func.count()).select_from(User).where(*user_filter(kind))) or 0
+        pages = max(1, -(-total // PAGE))
+        page = min(max(page, 0), pages - 1)
+        rows = (await s.execute(select(User).where(*user_filter(kind)).order_by(User.created_at.desc())
+                                .offset(page * PAGE).limit(PAGE))).scalars().all()
+    buttons = [[btn(f"{(u.first_name or 'Без имени')[:16]}{(' @' + u.username) if u.username else ''} · {u.id}", cb=f"adm:u:{u.id}")]
+               for u in rows]
+    chips = [btn(label, cb=f"adm:us:{key}:0", style="primary" if key == kind else None) for key, label in FILTERS.items()]
+    nav = []
+    if page > 0:
+        nav.append(btn("◀", cb=f"adm:us:{kind}:{page - 1}"))
+    if page < pages - 1:
+        nav.append(btn("▶", cb=f"adm:us:{kind}:{page + 1}"))
+    text = f"{te('PROFILE', '👥')} <b>Пользователи</b> · {FILTERS[kind]}: {total}\nСтраница {page + 1} из {pages}"
+    await edit(c, text, kb([chips, *buttons, *([nav] if nav else []), back_panel_row()]))
+    await c.answer()
+
+
+async def user_view(uid: int):
+    async with Session() as s:
+        u = await s.get(User, uid)
+        if u is None:
+            return None, None
+        saved = await s.scalar(select(func.count()).select_from(SavedMessage).where(SavedMessage.owner_id == uid)) or 0
+        caught = await s.scalar(select(func.count()).select_from(SavedMessage).where(
+            SavedMessage.owner_id == uid, SavedMessage.deleted_at.is_not(None))) or 0
+        pays = (await s.execute(select(Payment).where(Payment.user_id == uid).order_by(Payment.id.desc()).limit(3))).scalars().all()
+    pay_lines = "\n".join(f"#{p.id} · {PLANS[p.plan][0] if p.plan in PLANS else p.plan} · {p.status}" for p in pays) or "нет"
+    text = (f"{card(u)}\nС нами с {u.created_at:%d.%m.%Y}\n"
+            f"Сохранено сообщений: {saved} (удалённых: {caught})\nПоследние платежи:\n{pay_lines}")
+    rows = [
+        [btn("Выдать Premium", cb=f"adm:ug:{uid}", style="success", icon="PLUS"), btn("Забрать", cb=f"adm:ur:{uid}", style="danger", icon="MINUS")],
+        [btn("Написать", cb=f"adm:um:{uid}", icon="NOTIFY")],
+    ]
+    if uid not in ADMIN_IDS:
+        rows[1].append(btn("Разблокировать" if u.banned else "Заблокировать", cb=f"adm:ub:{uid}", style="success" if u.banned else "danger"))
+    rows.append([btn("К списку", cb="adm:us:all:0"), *back_panel_row()])
+    return text, kb(rows)
+
+
+async def show_user(c: CallbackQuery, uid: int, note: str = ""):
+    text, markup = await user_view(uid)
+    if text is None:
+        return await c.answer("Пользователь не найден", show_alert=True)
+    await edit(c, (note + "\n\n" if note else "") + text, markup)
+
+
+@router.callback_query(F.data.regexp(r"^adm:u:\d+$"))
+async def user_open(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await show_user(c, int(c.data.split(":")[2]))
+    await c.answer()
+
+
+@router.message(Command("user"))
+async def user_cmd(m: Message, command: CommandObject):
+    async with Session() as s:
+        u = await find_user(s, command.args or "")
+    if u is None:
+        return await m.answer("Формат: /user &lt;id|@username&gt;")
+    text, markup = await user_view(u.id)
+    await m.answer(text, reply_markup=markup)
+
+
+@router.callback_query(F.data.regexp(r"^adm:ug:\d+$"))
+async def user_give(c: CallbackQuery):
+    uid = int(c.data.split(":")[2])
+    rows = [[btn(title, cb=f"adm:ugp:{uid}:{code}", style="success")] for code, (title, _d, _s) in PLANS.items()]
+    rows.append([btn("Назад", cb=f"adm:u:{uid}", style="danger", icon="BACK")])
+    await edit(c, "Выберите тариф:", kb(rows))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("adm:ugp:"))
+async def user_give_apply(c: CallbackQuery, bot: Bot):
+    _, _, uid, plan = c.data.split(":")
+    uid = int(uid)
+    if plan not in PLANS:
+        return await c.answer()
+    async with Session() as s:
+        u = await s.get(User, uid)
+        if u is None:
+            return await c.answer("Пользователь не найден", show_alert=True)
+        grant_premium(u, plan)
+        await s.commit()
+    await notify(bot, uid, f"{te('GIFT', '🎁')} Вам выдан Premium: {PLANS[plan][0]}")
+    await show_user(c, uid, f"{te('OK', '✅')} Выдано: {PLANS[plan][0]}")
+    await c.answer()
+
+
+@router.callback_query(F.data.regexp(r"^adm:ur:\d+$"))
+async def user_revoke(c: CallbackQuery, bot: Bot):
+    uid = int(c.data.split(":")[2])
+    async with Session() as s:
+        u = await s.get(User, uid)
+        if u is None:
+            return await c.answer("Пользователь не найден", show_alert=True)
+        revoke_premium(u)
+        await s.commit()
+    await notify(bot, uid, "Ваш Premium был отключён администратором.")
+    await show_user(c, uid, f"{te('OK', '✅')} Premium снят")
+    await c.answer()
+
+
+@router.callback_query(F.data.regexp(r"^adm:ub:\d+$"))
+async def user_ban(c: CallbackQuery):
+    uid = int(c.data.split(":")[2])
+    if uid in ADMIN_IDS:
+        return await c.answer("Админа блокировать нельзя", show_alert=True)
+    async with Session() as s:
+        u = await s.get(User, uid)
+        if u is None:
+            return await c.answer("Пользователь не найден", show_alert=True)
+        u.banned = not u.banned
+        await s.commit()
+    await show_user(c, uid, f"{te('OK', '✅')} {'Заблокирован' if u.banned else 'Разблокирован'}")
+    await c.answer()
+
+
+@router.callback_query(F.data.regexp(r"^adm:um:\d+$"))
+async def user_dm(c: CallbackQuery, state: FSMContext):
+    await state.set_state(Form.dm)
+    await state.update_data(uid=int(c.data.split(":")[2]))
+    await edit(c, "Пришлите сообщение для пользователя (текст, фото, файл — что угодно).", CANCEL_KB)
+    await c.answer()
+
+
+@router.message(Form.dm)
+async def user_dm_send(m: Message, state: FSMContext, bot: Bot):
+    uid = (await state.get_data()).get("uid")
+    await state.clear()
+    try:
+        await bot.copy_message(uid, m.chat.id, m.message_id)
+        note = f"{te('OK', '✅')} Отправлено"
+    except Exception as e:
+        note = f"Не удалось отправить: {esc(e)}"
+    text, markup = await user_view(uid)
+    await m.answer(f"{note}\n\n{text}", reply_markup=markup)
+
+
+# ───────────── поиск и выдача по ID ─────────────
 
 @router.callback_query(F.data.in_({"adm:give", "adm:revoke", "adm:find"}))
 async def ask_user(c: CallbackQuery, state: FSMContext):
     st = {"adm:give": Form.give, "adm:revoke": Form.revoke, "adm:find": Form.find}[c.data]
     await state.set_state(st)
-    await c.message.edit_text("Пришли ID или @username пользователя.", reply_markup=CANCEL_KB)
+    await edit(c, "Пришлите ID или @username пользователя.", CANCEL_KB)
     await c.answer()
 
 
@@ -108,23 +382,23 @@ async def give_pick(m: Message, state: FSMContext):
             s.add(u)
             await s.commit()
     if u is None:
-        return await m.answer("Не нашла такого пользователя. Пришли числовой ID.", reply_markup=CANCEL_KB)
+        return await m.answer("Не нашёл такого пользователя. Пришлите числовой ID.", reply_markup=CANCEL_KB)
     await state.update_data(uid=u.id)
-    await m.answer(f"{card(u)}\n\nВыбери тариф:", reply_markup=plans_kb())
+    await m.answer(f"{card(u)}\n\nВыберите тариф:", reply_markup=plans_kb())
 
 
 @router.callback_query(F.data.startswith("adm:plan:"))
 async def give_apply(c: CallbackQuery, state: FSMContext, bot: Bot):
     plan = c.data.split(":")[2]
     uid = (await state.get_data()).get("uid")
-    if not uid:
-        return await c.answer("Сначала выбери пользователя", show_alert=True)
+    if not uid or plan not in PLANS:
+        return await c.answer("Сначала выберите пользователя", show_alert=True)
     async with Session() as s:
         u = await s.get(User, uid)
         grant_premium(u, plan)
         await s.commit()
     await state.clear()
-    await c.message.edit_text(f"{te('OK', '✅')} Выдано: {PLANS[plan][0]}\n\n{card(u)}", reply_markup=panel_kb())
+    await edit(c, f"{te('OK', '✅')} Выдано: {PLANS[plan][0]}\n\n{card(u)}", panel_kb())
     await notify(bot, uid, f"{te('GIFT', '🎁')} Вам выдан Premium: {PLANS[plan][0]}")
     await c.answer()
 
@@ -134,7 +408,7 @@ async def revoke_apply(m: Message, state: FSMContext, bot: Bot):
     async with Session() as s:
         u = await find_user(s, m.text or "")
         if u is None:
-            return await m.answer("Не нашла такого пользователя.", reply_markup=CANCEL_KB)
+            return await m.answer("Не нашёл такого пользователя.", reply_markup=CANCEL_KB)
         revoke_premium(u)
         await s.commit()
     await state.clear()
@@ -147,7 +421,10 @@ async def find_apply(m: Message, state: FSMContext):
     async with Session() as s:
         u = await find_user(s, m.text or "")
     await state.clear()
-    await m.answer(card(u) if u else "Не нашла такого пользователя.", reply_markup=panel_kb())
+    if u is None:
+        return await m.answer("Не нашёл такого пользователя.", reply_markup=panel_kb())
+    text, markup = await user_view(u.id)
+    await m.answer(text, reply_markup=markup)
 
 
 @router.message(Command("give"))
@@ -180,6 +457,8 @@ async def revoke_cmd(m: Message, command: CommandObject, bot: Bot):
     await notify(bot, u.id, "Ваш Premium был отключён администратором.")
 
 
+# ───────────── промокоды ─────────────
+
 def promos_text(items: list[Promo]) -> str:
     if not items:
         return "Промокодов пока нет."
@@ -195,11 +474,64 @@ async def all_promos() -> list[Promo]:
         return list((await s.execute(select(Promo).order_by(Promo.code))).scalars().all())
 
 
+async def promos_view():
+    items = await all_promos()
+    rows = [[btn(f"{p.code} · −{p.percent}% · {p.used}/{p.max_uses or '∞'}", cb=f"adm:pt:{p.code}",
+                 style="success" if p.active else "danger")] for p in items if len(p.code) <= 40]
+    rows.append([btn("Создать промокод", cb="adm:pn", style="success", icon="PLUS")])
+    rows.append(back_panel_row())
+    text = (f"{te('PROMO', '🏷')} <b>Промокоды</b>\n\nЗелёный: включён, красный: выключен. "
+            "Нажмите на промокод, чтобы переключить.") if items else "Промокодов пока нет."
+    return text, kb(rows)
+
+
 @router.callback_query(F.data == "adm:promos")
-async def promos_cb(c: CallbackQuery):
-    text = promos_text(await all_promos()) + "\n\n/promo_add &lt;код&gt; &lt;процент&gt; [лимит]\n/promo_del &lt;код&gt;"
-    await c.message.edit_text(text, reply_markup=panel_kb())
+async def promos_cb(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    text, markup = await promos_view()
+    await edit(c, text, markup)
     await c.answer()
+
+
+@router.callback_query(F.data.startswith("adm:pt:"))
+async def promo_toggle(c: CallbackQuery):
+    code = c.data[len("adm:pt:"):]
+    async with Session() as s:
+        p = await s.get(Promo, code)
+        if p is None:
+            return await c.answer("Промокод не найден", show_alert=True)
+        p.active = not p.active
+        await s.commit()
+    text, markup = await promos_view()
+    await edit(c, text, markup)
+    await c.answer("Включён" if p.active else "Выключен")
+
+
+@router.callback_query(F.data == "adm:pn")
+async def promo_new(c: CallbackQuery, state: FSMContext):
+    await state.set_state(Form.promo_new)
+    await edit(c, "Пришлите промокод в формате:\n<code>КОД ПРОЦЕНТ [ЛИМИТ]</code>\nнапример: <code>NY2027 20 100</code>\n"
+                  "(процент от 1 до 99, лимит необязателен)", CANCEL_KB)
+    await c.answer()
+
+
+@router.message(Form.promo_new)
+async def promo_new_apply(m: Message, state: FSMContext):
+    args = (m.text or "").split()
+    if len(args) < 2 or not args[1].isdigit() or not 1 <= int(args[1]) <= 99:
+        return await m.answer("Не понял. Формат: <code>КОД ПРОЦЕНТ [ЛИМИТ]</code>, процент от 1 до 99.", reply_markup=CANCEL_KB)
+    code, pct = norm_code(args[0]), int(args[1])
+    limit = int(args[2]) if len(args) > 2 and args[2].isdigit() else 0
+    async with Session() as s:
+        p = await s.get(Promo, code)
+        if p:
+            p.percent, p.max_uses, p.active = pct, limit, True
+        else:
+            s.add(Promo(code=code, percent=pct, max_uses=limit, used=0, active=True))
+        await s.commit()
+    await state.clear()
+    text, markup = await promos_view()
+    await m.answer(f"{te('OK', '✅')} Промокод <code>{code}</code>: −{pct}%, лимит {limit or '∞'}\n\n{text}", reply_markup=markup)
 
 
 @router.message(Command("promos"))
@@ -233,3 +565,283 @@ async def promo_del(m: Message, command: CommandObject):
         p.active = False
         await s.commit()
     await m.answer(f"{te('OK', '✅')} Промокод <code>{p.code}</code> отключён")
+
+
+# ───────────── блокировка ─────────────
+
+async def set_ban(m: Message, command: CommandObject, value: bool):
+    async with Session() as s:
+        u = await find_user(s, command.args or "")
+        if u is None:
+            return await m.answer(f"Формат: /{'ban' if value else 'unban'} &lt;id|@username&gt;")
+        if u.id in ADMIN_IDS:
+            return await m.answer("Админа блокировать нельзя.")
+        u.banned = value
+        await s.commit()
+    await m.answer(f"{te('OK', '✅')} {'Заблокирован' if value else 'Разблокирован'}\n\n{card(u)}")
+
+
+@router.message(Command("ban"))
+async def ban_cmd(m: Message, command: CommandObject):
+    await set_ban(m, command, True)
+
+
+@router.message(Command("unban"))
+async def unban_cmd(m: Message, command: CommandObject):
+    await set_ban(m, command, False)
+
+
+
+# ───────────── платежи ─────────────
+
+PAY_STATUS = {"pending": "ожидает", "paid": "оплачен", "expired": "истёк", "refunded": "возврат"}
+
+
+def pay_amount(p: Payment) -> str:
+    return f"{int(p.amount)} ⭐" if p.method == "stars" else f"${p.amount:.2f}"
+
+
+def plan_title(code: str) -> str:
+    return PLANS[code][0] if code in PLANS else code
+
+
+@router.callback_query(F.data.startswith("adm:pay:"))
+async def payments_list(c: CallbackQuery):
+    page = int(c.data.split(":")[2])
+    async with Session() as s:
+        total = await s.scalar(select(func.count()).select_from(Payment)) or 0
+        pending = await s.scalar(select(func.count()).select_from(Payment).where(Payment.status == "pending")) or 0
+        pages = max(1, -(-total // PAGE))
+        page = min(max(page, 0), pages - 1)
+        rows = (await s.execute(select(Payment).order_by(Payment.id.desc()).offset(page * PAGE).limit(PAGE))).scalars().all()
+    lines = [f"#{p.id} · {p.created_at:%d.%m %H:%M} · <code>{p.user_id}</code> · {plan_title(p.plan)} · {pay_amount(p)} · {PAY_STATUS.get(p.status, p.status)}"
+             for p in rows] or ["Платежей пока нет."]
+    nums = [btn(f"#{p.id}", cb=f"adm:p:{p.id}") for p in rows]
+    nav = []
+    if page > 0:
+        nav.append(btn("◀", cb=f"adm:pay:{page - 1}"))
+    if page < pages - 1:
+        nav.append(btn("▶", cb=f"adm:pay:{page + 1}"))
+    text = (f"{te('STARS', '💰')} <b>Платежи</b> · всего {total}, ожидают оплаты {pending}\n"
+            f"Страница {page + 1} из {pages}\n\n" + "\n".join(lines) + "\n\nНажмите номер, чтобы открыть платёж.")
+    keyboard = [nums[i:i + 4] for i in range(0, len(nums), 4)]
+    await edit(c, text, kb([*keyboard, *([nav] if nav else []), back_panel_row()]))
+    await c.answer()
+
+
+@router.callback_query(F.data.regexp(r"^adm:p:\d+$"))
+async def payment_open(c: CallbackQuery):
+    pid = int(c.data.split(":")[2])
+    async with Session() as s:
+        p = await s.get(Payment, pid)
+    if p is None:
+        return await c.answer("Платёж не найден", show_alert=True)
+    text = (
+        f"{te('STARS', '💰')} <b>Платёж #{p.id}</b>\n\nПользователь: <code>{p.user_id}</code>\nТариф: {plan_title(p.plan)}\n"
+        f"Сумма: {pay_amount(p)} ({p.method})\nСтатус: {PAY_STATUS.get(p.status, p.status)}\n"
+        f"Создан: {p.created_at:%d.%m.%Y %H:%M}\n" + (f"Оплачен: {p.paid_at:%d.%m.%Y %H:%M}\n" if p.paid_at else "")
+        + (f"Промокод: {esc(p.promo_code)}\n" if p.promo_code else "")
+    )
+    rows = []
+    if p.method == "stars" and p.status == "paid" and p.external_id:
+        rows.append([btn("Вернуть звёзды", cb=f"adm:rf:{p.id}", style="danger")])
+    rows.append([btn("Пользователь", cb=f"adm:u:{p.user_id}", icon="PROFILE"), btn("К платежам", cb="adm:pay:0", style="danger", icon="BACK")])
+    await edit(c, text, kb(rows))
+    await c.answer()
+
+
+@router.callback_query(F.data.regexp(r"^adm:rf:\d+$"))
+async def refund_ask(c: CallbackQuery):
+    pid = int(c.data.split(":")[2])
+    await edit(c, f"Вернуть звёзды по платежу #{pid}? Premium пользователя будет снят. Отменить это нельзя.",
+               kb([[btn("Да, вернуть", cb=f"adm:rfy:{pid}", style="danger")], [btn("Отмена", cb=f"adm:p:{pid}", style="success")]]))
+    await c.answer()
+
+
+async def do_refund(bot: Bot, pid: int) -> tuple[bool, str]:
+    async with Session() as s:
+        p = await s.get(Payment, pid)
+        if p is None or p.method != "stars" or p.status != "paid" or not p.external_id:
+            return False, "Платёж не найден, оплачен не звёздами или уже возвращён."
+        try:
+            await bot.refund_star_payment(user_id=p.user_id, telegram_payment_charge_id=p.external_id)
+        except Exception as e:
+            return False, f"Telegram не вернул звёзды: {esc(e)}"
+        p.status = "refunded"
+        u = await s.get(User, p.user_id)
+        if u:
+            revoke_premium(u)
+        await s.commit()
+    await notify(bot, p.user_id, "Платёж возвращён, Premium отключён.")
+    return True, f"Платёж #{pid} возвращён, Premium снят."
+
+
+@router.callback_query(F.data.regexp(r"^adm:rfy:\d+$"))
+async def refund_do(c: CallbackQuery, bot: Bot):
+    pid = int(c.data.split(":")[2])
+    ok, msg = await do_refund(bot, pid)
+    await edit(c, f"{te('OK', '✅') if ok else '⚠️'} {msg}", kb([[btn("К платежам", cb="adm:pay:0", style="danger", icon="BACK")]]))
+    await c.answer()
+
+
+@router.message(Command("refund"))
+async def refund_cmd(m: Message, command: CommandObject, bot: Bot):
+    arg = (command.args or "").strip()
+    if not arg.isdigit():
+        return await m.answer("Формат: /refund &lt;номер платежа&gt;. Только оплата звёздами. Premium пользователя будет снят.")
+    ok, msg = await do_refund(bot, int(arg))
+    await m.answer(f"{te('OK', '✅') if ok else '⚠️'} {msg}")
+
+
+# ───────────── рассылка ─────────────
+
+AUDIENCES = {"all": "Все", "premium": "С Premium", "free": "Без Premium",
+             "connected": "Подключили бота", "notconnected": "Не подключили"}
+BC = {"running": False, "stop": False}
+
+
+def aud_where(kind: str):
+    base = [User.banned.is_not(True)]
+    if kind == "premium":
+        return base + [prem_expr()]
+    if kind == "free":
+        return base + [~prem_expr()]
+    if kind == "connected":
+        return base + [User.connected.is_(True)]
+    if kind == "notconnected":
+        return base + [User.connected.is_not(True)]
+    return base
+
+
+async def aud_count(s, kind: str) -> int:
+    return await s.scalar(select(func.count()).select_from(User).where(*aud_where(kind))) or 0
+
+
+@router.callback_query(F.data == "adm:bc")
+async def bc_start(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    async with Session() as s:
+        counts = {k: await aud_count(s, k) for k in AUDIENCES}
+    rows = [[btn(f"{label} · {counts[k]}", cb=f"adm:bca:{k}", style="success" if k == "all" else None)]
+            for k, label in AUDIENCES.items()]
+    rows.append(back_panel_row())
+    await edit(c, f"{te('NOTIFY', '📣')} <b>Рассылка</b>\n\nКому отправить? Заблокированным сообщения не уходят.", kb(rows))
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("adm:bca:"))
+async def bc_audience(c: CallbackQuery, state: FSMContext):
+    kind = c.data.split(":")[2]
+    if kind not in AUDIENCES:
+        return await c.answer()
+    await state.set_state(Form.bc_msg)
+    await state.update_data(audience=kind)
+    await edit(c, f"Аудитория: <b>{AUDIENCES[kind]}</b>\n\nПришлите сообщение для рассылки: текст, фото, видео, файл. "
+                  "Оформление сохранится как есть.", CANCEL_KB)
+    await c.answer()
+
+
+async def bc_preview(m: Message, state: FSMContext, bot: Bot, src_chat: int, src_msg: int, kind: str):
+    try:
+        await bot.copy_message(m.chat.id, src_chat, src_msg)  # предпросмотр: так получат пользователи
+    except Exception as e:
+        return await m.answer(f"Не получилось показать предпросмотр: {esc(e)}", reply_markup=CANCEL_KB)
+    async with Session() as s:
+        n = await aud_count(s, kind)
+    await state.update_data(audience=kind, src_chat=src_chat, src_msg=src_msg)
+    await state.set_state(Form.bc_confirm)
+    await m.answer(f"Так сообщение получат: <b>{AUDIENCES[kind]}</b>, {n} чел.", reply_markup=kb([
+        [btn(f"Отправить ({n})", cb="adm:bcgo", style="success")],
+        [btn("Изменить сообщение", cb=f"adm:bca:{kind}")],
+        [btn("Отмена", cb="adm:cancel", style="danger")],
+    ]))
+
+
+@router.message(Form.bc_msg)
+async def bc_got(m: Message, state: FSMContext, bot: Bot):
+    kind = (await state.get_data()).get("audience", "all")
+    await bc_preview(m, state, bot, m.chat.id, m.message_id, kind)
+
+
+@router.message(Command("broadcast"))
+async def broadcast_cmd(m: Message, command: CommandObject, state: FSMContext, bot: Bot):
+    text = (command.args or "").strip()
+    if not text:
+        return await m.answer("Формат: /broadcast &lt;текст&gt;. Для фото, файлов и выбора аудитории откройте «Рассылка» в /admin.")
+    try:
+        sent = await m.answer(text)
+    except Exception:
+        return await m.answer("Не получилось разобрать разметку. Проверьте теги и попробуйте ещё раз.")
+    await bc_preview(m, state, bot, sent.chat.id, sent.message_id, "all")
+
+
+def bc_report(kind: str, total: int, ok: int, blocked: int, fail: int, done: bool) -> str:
+    head = f"{te('OK', '✅')} Рассылка завершена" if done else f"{te('NOTIFY', '📣')} Рассылка идёт…"
+    return (f"{head}\n\nАудитория: {AUDIENCES[kind]}\nДоставлено: {ok} из {total}\n"
+            f"Заблокировали бота: {blocked}\nОшибки: {fail}")
+
+
+async def run_broadcast(bot: Bot, chat_id: int, status_id: int, kind: str, src_chat: int, src_msg: int) -> None:
+    BC["running"], BC["stop"] = True, False
+    ok = blocked = fail = 0
+    total = 0
+    stop_kb = kb([[btn("Остановить", cb="adm:bcstop", style="danger")]])
+    try:
+        async with Session() as s:
+            ids = list((await s.execute(select(User.id).where(*aud_where(kind)))).scalars().all())
+        total = len(ids)
+        for i, uid in enumerate(ids, 1):
+            if BC["stop"]:
+                break
+            for _attempt in range(3):
+                try:
+                    await bot.copy_message(uid, src_chat, src_msg)
+                    ok += 1
+                    break
+                except TelegramRetryAfter as e:
+                    await asyncio.sleep(e.retry_after + 1)
+                except TelegramForbiddenError:
+                    blocked += 1
+                    break
+                except Exception:
+                    fail += 1
+                    break
+            else:
+                fail += 1
+            if i % 25 == 0:
+                try:
+                    await bot.edit_message_text(bc_report(kind, total, ok, blocked, fail, False), chat_id=chat_id,
+                                                message_id=status_id, reply_markup=stop_kb)
+                except Exception:
+                    pass
+            await asyncio.sleep(0.05)  # ~20 сообщений в секунду, в пределах лимитов Telegram
+    except Exception:
+        log.exception("ошибка рассылки")
+    finally:
+        BC["running"] = False
+    stopped = "\n\nОстановлено вручную." if BC["stop"] else ""
+    final = bc_report(kind, total, ok, blocked, fail, True) + stopped
+    try:
+        await bot.edit_message_text(final, chat_id=chat_id, message_id=status_id, reply_markup=kb([back_panel_row()]))
+    except Exception:
+        await notify(bot, chat_id, final)
+
+
+@router.callback_query(Form.bc_confirm, F.data == "adm:bcgo")
+async def bc_go(c: CallbackQuery, state: FSMContext, bot: Bot):
+    d = await state.get_data()
+    await state.clear()
+    if BC["running"]:
+        return await c.answer("Рассылка уже идёт", show_alert=True)
+    if not d.get("src_msg"):
+        return await c.answer("Сообщение потеряно, начните заново", show_alert=True)
+    await edit(c, f"{te('NOTIFY', '📣')} Рассылка запущена…", kb([[btn("Остановить", cb="adm:bcstop", style="danger")]]))
+    asyncio.create_task(run_broadcast(bot, c.message.chat.id, c.message.message_id, d.get("audience", "all"),
+                                      d["src_chat"], d["src_msg"]))
+    await c.answer()
+
+
+@router.callback_query(F.data == "adm:bcstop")
+async def bc_stop(c: CallbackQuery):
+    BC["stop"] = True
+    await c.answer("Останавливаю…")

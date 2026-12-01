@@ -1,18 +1,19 @@
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import (JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text,
-                        UniqueConstraint, func, select, update)
+                        TypeDecorator, UniqueConstraint, func, inspect, select, text, update)
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from . import secure
 from .config import DATABASE_URL
 
 # code -> (название, дней, цена в звёздах)
 PLANS = {
-    "week": ("Неделя", 7, 15),
-    "month": ("Месяц", 30, 35),
-    "year": ("Год", 365, 115),
-    "forever": ("Навсегда", None, 200),
+    "week": ("Неделя", 7, 50),
+    "month": ("Месяц", 30, 200),
+    "year": ("Год", 365, 450),
+    "forever": ("Навсегда", None, 1000),
 }
 
 
@@ -22,6 +23,19 @@ def now() -> datetime:
 
 class Base(DeclarativeBase):
     pass
+
+
+class EncText(TypeDecorator):
+    """Text, который шифруется при записи (если задан ENCRYPT_KEY) и расшифровывается при чтении."""
+
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        return secure.enc(value)
+
+    def process_result_value(self, value, dialect):
+        return secure.dec(value)
 
 
 class User(Base):
@@ -41,6 +55,11 @@ class User(Base):
 
     notify_deleted: Mapped[bool] = mapped_column(Boolean, default=False)
     notify_edited: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    autoreply_on: Mapped[bool] = mapped_column(Boolean, default=False)
+    autoreply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    banned: Mapped[bool] = mapped_column(Boolean, default=False)
+    expiry_notified: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # о каком сроке уже напомнили
 
     @property
     def is_premium(self) -> bool:
@@ -85,7 +104,7 @@ class SavedMessage(Base):
     sender_name: Mapped[str] = mapped_column(String(256), default="")
     is_outgoing: Mapped[bool] = mapped_column(Boolean, default=False)  # отправил сам владелец
     content_type: Mapped[str] = mapped_column(String(32), default="text")
-    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    text: Mapped[str | None] = mapped_column(EncText, nullable=True)
     file_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
     date: Mapped[datetime] = mapped_column(DateTime, default=now)
     edited_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -99,8 +118,30 @@ class MessageVersion(Base):
 
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
     message_pk: Mapped[int] = mapped_column(PK, ForeignKey("saved_messages.id", ondelete="CASCADE"), index=True)
-    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    text: Mapped[str | None] = mapped_column(EncText, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Bookmark(Base):
+    """«Мои важные»: сообщения, которые владелец отметил."""
+
+    __tablename__ = "bookmarks"
+    __table_args__ = (UniqueConstraint("owner_id", "message_pk", name="uq_bookmark"),)
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    message_pk: Mapped[int] = mapped_column(PK, ForeignKey("saved_messages.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class AutoReplyLog(Base):
+    """Когда автоответчик последний раз отвечал в этом чате (чтобы не спамить)."""
+
+    __tablename__ = "autoreply_log"
+
+    owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 class Promo(Base):
@@ -142,9 +183,40 @@ engine = create_async_engine(DATABASE_URL, pool_pre_ping=True)
 Session = async_sessionmaker(engine, expire_on_commit=False)
 
 
+def _add_missing_columns(sync_conn) -> None:
+    """Лёгкая миграция: новые колонки моделей добавляются в уже существующие таблицы."""
+    insp = inspect(sync_conn)
+    prep = sync_conn.dialect.identifier_preparer
+    pg = sync_conn.dialect.name == "postgresql"
+    for table in Base.metadata.sorted_tables:
+        if not insp.has_table(table.name):
+            continue
+        have = {c["name"] for c in insp.get_columns(table.name)}
+        for col in table.columns:
+            if col.name in have:
+                continue
+            ddl = (f"ALTER TABLE {prep.quote(table.name)} ADD COLUMN {prep.quote(col.name)} "
+                   f"{col.type.compile(dialect=sync_conn.dialect)}")
+            d = col.default
+            if d is not None and getattr(d, "is_scalar", False):
+                v = d.arg
+                if isinstance(v, bool):
+                    lit = ("TRUE" if v else "FALSE") if pg else str(int(v))
+                elif isinstance(v, (int, float)):
+                    lit = str(v)
+                elif isinstance(v, str):
+                    lit = "'" + v.replace("'", "''") + "'"
+                else:
+                    lit = None
+                if lit is not None:
+                    ddl += f" DEFAULT {lit}"
+            sync_conn.execute(text(ddl))
+
+
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_add_missing_columns)
 
 
 async def touch_user(s, tg_user) -> User:

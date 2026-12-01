@@ -1,0 +1,330 @@
+"""«Мои важные», достижения, автоответчик, список команд, приватность, поддержка оплаты, напоминания о Premium."""
+import asyncio
+import html
+import logging
+from datetime import timedelta
+
+from aiogram import Bot, F, Router
+from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, Message
+from sqlalchemy import delete, select
+
+from .. import keyboards as k
+from .. import secure
+from ..config import BANNER, PRICES_RUB, PRICES_USD, PRIVACY_URL, SUPPORT_CONTACT, TERMS_URL
+from ..db import (PLANS, AutoReplyLog, Bookmark, BusinessChat, MessageVersion, Payment, SavedMessage, Session, User,
+                  now, touch_user)
+from ..emoji import te
+from ..helpers import achievements, achievements_text, tariffs_text
+from ..media import send_photo, show
+from ..stats import owner_stats
+
+router = Router()
+log = logging.getLogger(__name__)
+
+AUTOREPLY_PREMIUM = True  # автоответчик только с Premium
+DEFAULT_AUTOREPLY = "Привет! Сейчас я не могу ответить, напишу позже."
+TYPE_LABEL = {"photo": "Фото", "video": "Видео", "voice": "Голосовое", "video_note": "Видеосообщение",
+              "audio": "Аудио", "document": "Файл", "animation": "GIF", "sticker": "Стикер"}
+PAY_STATUS = {"pending": "ожидает оплаты", "paid": "оплачен", "expired": "истёк", "refunded": "возвращён"}
+
+
+def back_btn(cb: str = "menu:main"):
+    return k.btn("Назад", cb=cb, style="danger", icon="BACK")
+
+
+# ───────────────────────── Мои важные ─────────────────────────
+
+def snippet(row: SavedMessage, limit: int = 70) -> str:
+    t = (row.text or "").strip().replace("\n", " ") or TYPE_LABEL.get(row.content_type, "Сообщение")
+    return html.escape(t[:limit] + ("…" if len(t) > limit else ""))
+
+
+async def important_view(uid: int):
+    async with Session() as s:
+        items = (await s.execute(
+            select(Bookmark, SavedMessage).join(SavedMessage, SavedMessage.id == Bookmark.message_pk)
+            .where(Bookmark.owner_id == uid).order_by(Bookmark.id.desc()).limit(6)
+        )).all()
+        names: dict[int, str] = {}
+        if items:
+            chats = (await s.execute(select(BusinessChat).where(
+                BusinessChat.owner_id == uid, BusinessChat.chat_id.in_({m.chat_id for _b, m in items})))).scalars()
+            names = {c.chat_id: c.name for c in chats}
+    head = f"{te('IMPORTANT', '📣')} <b>Мои важные</b>"
+    if not items:
+        return (f"{head}\n\nПока пусто. Нажмите «В важные» под уведомлением об удалённом или изменённом сообщении.",
+                k.kb([[back_btn()]]))
+    lines, buttons = [], []
+    for i, (b, m) in enumerate(items, 1):
+        who = html.escape((names.get(m.chat_id) or m.sender_name or "Без имени")[:30])
+        lines.append(f"<b>{i}. {who}</b> · {m.date:%d.%m %H:%M}\n{snippet(m)}")
+        buttons.append(k.btn(f"Убрать {i}", cb=f"imp:del:{b.id}", style="danger"))
+    rows = [buttons[i:i + 3] for i in range(0, len(buttons), 3)] + [[back_btn()]]
+    return f"{head}\n\n" + "\n\n".join(lines), k.kb(rows)
+
+
+@router.callback_query(F.data == "menu:important")
+async def important(c: CallbackQuery):
+    text, kb = await important_view(c.from_user.id)
+    await show(c, BANNER, text, kb)
+    await c.answer()
+
+
+@router.callback_query(F.data.startswith("imp:add:"))
+async def imp_add(c: CallbackQuery):
+    pk = int(c.data.split(":")[2])
+    async with Session() as s:
+        row = await s.get(SavedMessage, pk)
+        if not row or row.owner_id != c.from_user.id:
+            return await c.answer("Сообщение не найдено", show_alert=True)
+        exists = await s.scalar(select(Bookmark.id).where(Bookmark.owner_id == c.from_user.id, Bookmark.message_pk == pk))
+        if exists:
+            return await c.answer("Уже в «Мои важные»")
+        s.add(Bookmark(owner_id=c.from_user.id, message_pk=pk))
+        await s.commit()
+    await c.answer("Добавлено в «Мои важные»")
+
+
+@router.callback_query(F.data.startswith("imp:del:"))
+async def imp_del(c: CallbackQuery):
+    bid = int(c.data.split(":")[2])
+    async with Session() as s:
+        await s.execute(delete(Bookmark).where(Bookmark.id == bid, Bookmark.owner_id == c.from_user.id))
+        await s.commit()
+    text, kb = await important_view(c.from_user.id)
+    await show(c, BANNER, text, kb)
+    await c.answer("Убрано")
+
+
+# ───────────────────────── Достижения ─────────────────────────
+
+@router.callback_query(F.data == "menu:achievements")
+async def achievements_menu(c: CallbackQuery):
+    async with Session() as s:
+        u = await touch_user(s, c.from_user)
+        st = await owner_stats(s, u.id)
+        await s.commit()
+    st["connected"], st["premium"] = u.connected, u.is_premium
+    await show(c, BANNER, achievements_text(achievements(st)), k.kb([[back_btn()]]))
+    await c.answer()
+
+
+# ───────────────────────── Команды ─────────────────────────
+
+COMMANDS_TEXT = (
+    f"{te('COMMANDS', '📋')} <b>Команды</b>\n\n"
+    "Напишите команду в любом чате с собеседником: бот заменит её результатом.\n\n"
+    "<blockquote><code>.нг</code> — сколько дней до Нового года\n"
+    "<code>.итог</code> — ваши итоги года в LoggySave</blockquote>\n\n"
+    "Чтобы сама команда исчезала из чата, выдайте боту право «удалять свои» сообщения. "
+    "Результат увидит и собеседник."
+)
+
+
+@router.callback_query(F.data == "menu:commands")
+async def commands_menu(c: CallbackQuery):
+    await show(c, BANNER, COMMANDS_TEXT, k.kb([[back_btn()]]))
+    await c.answer()
+
+
+# ───────────────────────── Автоответчик ─────────────────────────
+
+class AutoForm(StatesGroup):
+    text = State()
+
+
+def autoreply_screen(u: User):
+    state = "включён" if u.autoreply_on else "выключен"
+    warn = ""
+    if u.connected and u.rights and not u.rights.get("can_reply"):
+        warn = "\n\n⚠️ Боту не выдано право «отвечать»: включите его в «Автоматизация чатов»."
+    text = (
+        f"{te('AUTOREPLY', '💬')} <b>Автоответчик {state}</b>\n\n"
+        "Бот ответит от вашего имени, когда вам напишут, не чаще раза в 12 часов на чат.\n\n"
+        f"<b>Текст ответа:</b>\n<blockquote>{html.escape(u.autoreply_text or DEFAULT_AUTOREPLY)}</blockquote>{warn}"
+    )
+    kb = k.kb([
+        [k.btn("Выключить" if u.autoreply_on else "Включить", cb="ar:toggle",
+               style="danger" if u.autoreply_on else "success", icon="ON" if u.autoreply_on else "OFF")],
+        [k.btn("Изменить текст", cb="ar:edit", icon="AUTOREPLY")],
+        [back_btn()],
+    ])
+    return text, kb
+
+
+@router.callback_query(F.data == "menu:autoreply")
+async def autoreply_menu(c: CallbackQuery):
+    async with Session() as s:
+        u = await touch_user(s, c.from_user)
+        await s.commit()
+    text, kb = autoreply_screen(u)
+    await show(c, BANNER, text, kb)
+    await c.answer()
+
+
+@router.callback_query(F.data == "ar:toggle")
+async def autoreply_toggle(c: CallbackQuery):
+    async with Session() as s:
+        u = await touch_user(s, c.from_user)
+        if AUTOREPLY_PREMIUM and not u.is_premium and not u.autoreply_on:
+            await s.commit()
+            return await c.answer("Автоответчик доступен с Premium", show_alert=True)
+        u.autoreply_on = not u.autoreply_on
+        if not u.autoreply_text:
+            u.autoreply_text = DEFAULT_AUTOREPLY
+        await s.commit()
+    text, kb = autoreply_screen(u)
+    await show(c, BANNER, text, kb)
+    await c.answer("Включено" if u.autoreply_on else "Выключено")
+
+
+@router.callback_query(F.data == "ar:edit")
+async def autoreply_edit(c: CallbackQuery, state: FSMContext):
+    await state.set_state(AutoForm.text)
+    await show(c, BANNER, "Пришлите новый текст автоответа (до 500 символов).",
+               k.kb([[k.btn("Отмена", cb="ar:cancel", style="danger", icon="BACK")]]))
+    await c.answer()
+
+
+@router.callback_query(F.data == "ar:cancel")
+async def autoreply_cancel(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await autoreply_menu(c)
+
+
+@router.message(AutoForm.text, F.text, ~F.text.startswith("/"))
+async def autoreply_save(m: Message, state: FSMContext):
+    text = m.text.strip()
+    if len(text) > 500:
+        return await m.answer("Слишком длинно: до 500 символов. Пришлите текст покороче.")
+    async with Session() as s:
+        u = await touch_user(s, m.from_user)
+        u.autoreply_text = text
+        await s.commit()
+    await state.clear()
+    scr, kb = autoreply_screen(u)
+    await send_photo(m.bot, m.chat.id, BANNER, scr, kb)
+
+
+# ───────────────────────── Приватность и данные ─────────────────────────
+
+@router.message(Command("privacy"))
+async def privacy(m: Message):
+    enc = "Тексты сообщений в базе хранятся в зашифрованном виде.\n" if secure.ENABLED else ""
+    await m.answer(
+        "<b>Конфиденциальность</b>\n\n"
+        "<b>Что хранит бот:</b> переписки из чатов, к которым вы подключили его через «Автоматизация чатов» "
+        "(тексты, ссылки на файлы, время), историю правок и ваши настройки.\n"
+        "<b>Зачем:</b> показать вам удалённые и изменённые сообщения и список «Мои чаты».\n"
+        f"<b>Кто видит:</b> вы через бота и мини-апп. Техническая сторона базы доступна владельцу бота. {enc}"
+        "Чаты, которые вы не подключали, бот не читает.\n\n"
+        "Удалить всё сохранённое: /delete_my_data",
+        reply_markup=k.kb([[k.btn("Политика конфиденциальности", url=PRIVACY_URL, icon="SHIELD")]]),
+    )
+
+
+@router.message(Command("terms"))
+async def terms(m: Message):
+    await m.answer("<b>Пользовательское соглашение</b>\n\nУсловия использования сервиса и оплаты.",
+                   reply_markup=k.kb([[k.btn("Пользовательское соглашение", url=TERMS_URL, icon="COMMANDS")]]))
+
+
+def tariffs_screen():
+    return tariffs_text(PLANS, PRICES_USD, PRICES_RUB)
+
+
+@router.message(Command("tariffs"))
+async def tariffs_cmd(m: Message):
+    await m.answer(tariffs_screen(), reply_markup=k.kb(k.docs_rows()))
+
+
+@router.callback_query(F.data.startswith("tariffs:"))
+async def tariffs_cb(c: CallbackQuery):
+    origin = c.data.split(":")[1]
+    await show(c, BANNER, tariffs_screen(), k.kb([*k.docs_rows(), [back_btn(f"premium:{origin}")]]))
+    await c.answer()
+
+
+@router.message(Command("delete_my_data"))
+async def delete_my_data(m: Message):
+    await m.answer(
+        "Удалить все сохранённые переписки, историю правок и «Мои важные»? Это нельзя отменить.\n\n"
+        "Premium, платежи и настройки останутся. Пока бот подключён, новые сообщения снова будут сохраняться.",
+        reply_markup=k.kb([[k.btn("Да, удалить", cb="del:yes", style="danger")],
+                           [k.btn("Отмена", cb="del:no", style="success")]]),
+    )
+
+
+@router.callback_query(F.data == "del:no")
+async def delete_cancel(c: CallbackQuery):
+    await c.message.edit_text("Ничего не удалено.")
+    await c.answer()
+
+
+@router.callback_query(F.data == "del:yes")
+async def delete_confirm(c: CallbackQuery):
+    uid = c.from_user.id
+    async with Session() as s:
+        mine = select(SavedMessage.id).where(SavedMessage.owner_id == uid)
+        await s.execute(delete(Bookmark).where(Bookmark.owner_id == uid))
+        await s.execute(delete(MessageVersion).where(MessageVersion.message_pk.in_(mine)))
+        res = await s.execute(delete(SavedMessage).where(SavedMessage.owner_id == uid))
+        await s.execute(delete(BusinessChat).where(BusinessChat.owner_id == uid))
+        await s.execute(delete(AutoReplyLog).where(AutoReplyLog.owner_id == uid))
+        await s.commit()
+    await c.message.edit_text(f"Готово. Удалено сообщений: {res.rowcount}.")
+    await c.answer()
+
+
+# ───────────────────────── Поддержка оплаты ─────────────────────────
+
+@router.message(Command("paysupport"))
+async def paysupport(m: Message):
+    async with Session() as s:
+        pays = (await s.execute(
+            select(Payment).where(Payment.user_id == m.from_user.id).order_by(Payment.id.desc()).limit(3)
+        )).scalars().all()
+    lines = "\n".join(
+        f"#{p.id} · {PLANS[p.plan][0] if p.plan in PLANS else p.plan} · {PAY_STATUS.get(p.status, p.status)}"
+        for p in pays
+    ) or "платежей пока нет"
+    contact = html.escape(SUPPORT_CONTACT) if SUPPORT_CONTACT else "администратору бота"
+    await m.answer(
+        "<b>Поддержка по оплате</b>\n\n"
+        f"Если деньги списались, а Premium не включился, или нужен возврат, напишите {contact} и укажите номер платежа.\n\n"
+        f"<b>Ваши последние платежи:</b>\n{lines}"
+    )
+
+
+# ───────────────────────── Напоминание об окончании Premium ─────────────────────────
+
+async def premium_reminder(bot: Bot) -> None:
+    while True:
+        try:
+            async with Session() as s:
+                soon = now() + timedelta(days=3)
+                users = (await s.execute(select(User).where(
+                    User.premium_forever.is_not(True), User.banned.is_not(True),
+                    User.premium_until.is_not(None), User.premium_until > now(), User.premium_until <= soon,
+                ))).scalars().all()
+                for u in users:
+                    if u.expiry_notified == u.premium_until:
+                        continue
+                    u.expiry_notified = u.premium_until  # помечаем сразу: даже если отправка не удалась, не спамим
+                    try:
+                        await bot.send_message(
+                            u.id,
+                            f"{te('PREMIUM', '🙂')} <b>Premium скоро закончится</b>\n\n"
+                            f"Действует до {u.premium_until:%d.%m.%Y}. Продлите, чтобы бот не перестал показывать "
+                            "удалённые и изменённые сообщения.",
+                            reply_markup=k.kb([[k.btn("Продлить", cb="premium:menu", style="success", icon="PREMIUM")]]),
+                        )
+                    except Exception:
+                        log.info("не удалось отправить напоминание пользователю %s", u.id)
+                await s.commit()
+        except Exception:
+            log.exception("ошибка напоминаний о Premium")
+        await asyncio.sleep(3600)

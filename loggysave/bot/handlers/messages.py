@@ -1,14 +1,17 @@
 """Сохранение переписок из Business-подключений + уведомления об удалении/изменении."""
 import html
 import logging
-from datetime import timezone
+import re
+from datetime import date, datetime, timedelta, timezone
 
 from aiogram import Bot, F, Router
+from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.types import BusinessMessagesDeleted, CallbackQuery, Message
 from sqlalchemy import select
 
-from .. import keyboards as k
-from ..db import BusinessChat, MessageVersion, SavedMessage, Session, User, now, touch_user
+from .. import helpers, keyboards as k
+from ..db import AutoReplyLog, BusinessChat, MessageVersion, SavedMessage, Session, User, now, touch_user
+from ..stats import owner_stats
 
 router = Router()
 log = logging.getLogger(__name__)
@@ -122,15 +125,68 @@ async def save(s, owner: User, m: Message) -> SavedMessage:
 
 # ───────────────────────── обработчики событий ─────────────────────────
 
+AUTOREPLY_COOLDOWN = timedelta(hours=12)
+
+
+async def autoreply_for(s, owner: User, m: Message) -> str | None:
+    """Текст автоответа, если пора ответить собеседнику (не чаще раза в 12 часов на чат)."""
+    if not (owner.autoreply_on and owner.autoreply_text and owner.is_premium):
+        return None
+    sender = m.from_user
+    if sender is None or sender.id == owner.id or sender.is_bot:
+        return None
+    row = await s.get(AutoReplyLog, (owner.id, m.chat.id))
+    if row and now() - row.sent_at < AUTOREPLY_COOLDOWN:
+        return None
+    if row is None:
+        s.add(AutoReplyLog(owner_id=owner.id, chat_id=m.chat.id, sent_at=now()))
+    else:
+        row.sent_at = now()
+    return owner.autoreply_text
+
+
+@router.business_message(F.text.regexp(r"^\.(нг|итог)$", flags=re.IGNORECASE))
+async def on_command(m: Message, bot: Bot):
+    """Команды владельца прямо в чатах: .нг и .итог. Команда удаляется, вместо неё уходит результат."""
+    async with Session() as s:
+        owner = await get_owner(s, bot, m.business_connection_id)
+        if owner is None or not m.from_user or m.from_user.id != owner.id:
+            raise SkipHandler  # чужое сообщение: обычная обработка
+        today = date.today()
+        if m.text.strip().lower() == ".нг":
+            text = helpers.newyear_text(today)
+        else:
+            st = await owner_stats(s, owner.id, since=datetime(today.year, 1, 1))
+            text = helpers.year_summary(st, today.year)
+        await s.commit()
+    # сначала отправляем результат (если не вышло, команда останется в чате), потом удаляем команду
+    try:
+        try:
+            await bot.send_message(m.chat.id, text, business_connection_id=m.business_connection_id)
+        except Exception:  # например, не приняли премиум-эмодзи: пробуем без них
+            plain = re.sub(r"</?tg-emoji[^>]*>", "", text)
+            await bot.send_message(m.chat.id, plain, business_connection_id=m.business_connection_id)
+    except Exception:
+        return log.exception("не удалось отправить результат команды")
+    try:
+        await bot.delete_business_messages(m.business_connection_id, [m.message_id])
+    except Exception:
+        log.info("не удалось удалить команду (нужно право «удалять свои сообщения»)")
+
+
 @router.business_message()
 async def on_message(m: Message, bot: Bot):
+    reply = None
     async with Session() as s:
         owner = await get_owner(s, bot, m.business_connection_id)
         if owner is None:
             return
         if await find_row(s, owner.id, m.chat.id, m.message_id) is None:
             await save(s, owner, m)
+        reply = await autoreply_for(s, owner, m)
         await s.commit()
+    if reply:
+        await safe_send(bot.send_message(m.chat.id, html.escape(reply), business_connection_id=m.business_connection_id))
 
 
 @router.edited_business_message()
@@ -219,11 +275,13 @@ def open_url(peer) -> str:
     return f"https://t.me/{username}" if username else f"tg://user?id={chat_id}"
 
 
-def notif_kb(peer, hist_pk: int | None = None, premium: bool = False):
+def notif_kb(peer, hist_pk: int | None = None, premium: bool = False, imp_pk: int | None = None):
     row = [k.btn("Открыть чат", url=open_url(peer), style="success", icon="OPEN_CHAT")]
     if hist_pk:
         row.append(k.btn("История правок", cb=f"hist:{hist_pk}", style="danger", icon="HISTORY"))
     rows = [row]
+    if imp_pk:
+        rows.append([k.btn("В важные", cb=f"imp:add:{imp_pk}", icon="IMPORTANT")])
     if premium:
         rows.append([k.btn("Открыть Premium", cb="premium:menu", style="primary", icon="PREMIUM")])
     return k.kb(rows)
@@ -251,7 +309,7 @@ async def notify_edited(bot: Bot, owner: User, peer, pk: int, old: str | None, n
     await safe_send(bot.send_message(
         owner.id,
         f"✏️ <b>Изменено сообщение</b>\n👤 {who}\n\n<b>Было:</b>\n{quote(old)}<b>Стало:</b>\n{quote(new)}",
-        reply_markup=notif_kb(peer, hist_pk=pk),
+        reply_markup=notif_kb(peer, hist_pk=pk, imp_pk=pk),
         link_preview_options={"is_disabled": True},
     ))
 
@@ -269,7 +327,7 @@ async def notify_deleted(bot: Bot, owner: User, peer, rows: list[SavedMessage], 
         ))
         return
     for r in rows:
-        kb = notif_kb(peer, hist_pk=r.id if r.id in edited else None)
+        kb = notif_kb(peer, hist_pk=r.id if r.id in edited else None, imp_pk=r.id)
         head = f"🗑 <b>Удалено сообщение</b>\n👤 {who}"
         if r.file_id and r.content_type in SENDERS:
             cap = head + (f"\n\n{quote(r.text, 700)}" if r.text else "")
