@@ -19,16 +19,23 @@ def kb(rows) -> InlineKeyboardMarkup:
 
 
 def docs_row():
-    """Компактно, в одну строку (для длинных меню)."""
-    return [btn("Политика", url=PRIVACY_URL, icon="SHIELD"), btn("Соглашение", url=TERMS_URL, icon="COMMANDS")]
+    """Компактно, в одну строку (для длинных меню). Пустой список, если ссылки на документы не заданы."""
+    row = []
+    if PRIVACY_URL:
+        row.append(btn("Политика", url=PRIVACY_URL, icon="SHIELD"))
+    if TERMS_URL:
+        row.append(btn("Соглашение", url=TERMS_URL, icon="COMMANDS"))
+    return row
 
 
 def docs_rows():
-    """Отдельными кнопками: документы должны быть доступны пользователю всегда."""
-    return [
-        [btn("Политика конфиденциальности", url=PRIVACY_URL, icon="SHIELD")],
-        [btn("Пользовательское соглашение", url=TERMS_URL, icon="COMMANDS")],
-    ]
+    """Отдельными кнопками: документы должны быть доступны пользователю всегда (если ссылки заданы)."""
+    rows = []
+    if PRIVACY_URL:
+        rows.append([btn("Политика конфиденциальности", url=PRIVACY_URL, icon="SHIELD")])
+    if TERMS_URL:
+        rows.append([btn("Пользовательское соглашение", url=TERMS_URL, icon="COMMANDS")])
+    return rows
 
 
 def start_kb():
@@ -70,7 +77,7 @@ def main_kb(u):
         [btn("Все команды", cb="menu:commands", icon="COMMANDS")],
         [btn("Мои важные", cb="menu:important", icon="IMPORTANT"), btn("Достижения", cb="menu:achievements", icon="ACHIEVEMENTS")],
         [btn("Тот самый Премиум", cb="premium:menu", style="success", icon="PREMIUM")],
-        docs_row(),
+        *([docs_row()] if docs_row() else []),
     ])
 
 

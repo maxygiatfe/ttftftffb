@@ -1,4 +1,6 @@
 import os
+import tempfile
+from datetime import timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -30,11 +32,32 @@ PRICES_USD = {"week": 1.1, "month": 3.3, "year": 6.6, "forever": 15.5}  # для
 # Цены в рублях (показываются в тарифах и на кнопках оплаты)
 PRICES_RUB = {"week": 100, "month": 299, "year": 599, "forever": 1399}
 
-# Документы (должны быть доступны всегда): по умолчанию шаблоны от RollyPay, замените на свои страницы
-PRIVACY_URL = (os.getenv("PRIVACY_URL") or "https://telegra.ph/POLITIKA-KONFIDENCIALNOSTI-08-12-99").strip()
-TERMS_URL = (os.getenv("TERMS_URL") or "https://telegra.ph/PUBLICHNAYA-OFERTA-08-12-15").strip()
+# Документы (должны быть доступны всегда). Задайте свои страницы: чужие шаблоны по умолчанию не подставляются.
+# Если ссылки не заданы, кнопки скрываются, а /privacy и /terms показывают встроенный текст.
+PRIVACY_URL = os.getenv("PRIVACY_URL", "").strip()
+TERMS_URL = os.getenv("TERMS_URL", "").strip()
 
-SUPPORT_CONTACT = (os.getenv("SUPPORT_CONTACT") or "@cryptopuo").strip()  # показывается в /paysupport
+SUPPORT_CONTACT = os.getenv("SUPPORT_CONTACT", "").strip()  # показывается в /paysupport, например @myname
 SUPPORT_URL = f"https://t.me/{SUPPORT_CONTACT.lstrip('@')}" if SUPPORT_CONTACT else ""
 PORT = int(os.getenv("PORT", "8080"))
 WEBAPP_DIR = Path(__file__).resolve().parent.parent / "webapp"
+
+# ---- часовой пояс для команд «.нг» и «.итог» ----
+try:
+    from zoneinfo import ZoneInfo
+    TZ = ZoneInfo(os.getenv("TZ_NAME", "Europe/Moscow"))
+except Exception:  # нет базы часовых поясов: фиксированное UTC+3
+    TZ = timezone(timedelta(hours=3))
+
+# ---- хранение данных ----
+# Сколько дней хранить сохранённые переписки (0 = бессрочно). «Мои важные» не удаляются.
+RETENTION_DAYS_FREE = int(os.getenv("RETENTION_DAYS_FREE", "90"))
+RETENTION_DAYS_PREMIUM = int(os.getenv("RETENTION_DAYS_PREMIUM", "0"))
+
+# ---- кэш медиа мини-аппа ----
+MEDIA_CACHE = Path(tempfile.gettempdir()) / "loggysave_media"
+MEDIA_CACHE_MAX_MB = int(os.getenv("MEDIA_CACHE_MAX_MB", "500"))
+MEDIA_CACHE_TTL_HOURS = int(os.getenv("MEDIA_CACHE_TTL_HOURS", "24"))
+
+# ---- мониторинг (необязательно) ----
+SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()

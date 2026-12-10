@@ -31,7 +31,6 @@
     if (!r.ok) throw new Error("http " + r.status);
     return r.json();
   }
-  const fileUrl = (id) => `/api/file?id=${id}&auth=${encodeURIComponent(AUTH)}`;
 
   // ───── утилиты оформления ─────
   const initials = (n) => (n || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("") || "?";
@@ -100,7 +99,7 @@
   });
 
   // ───── список чатов ─────
-  const state = { bot: "LoggySavebot", chats: [], cur: null, msgs: [], more: false, timer: null };
+  const state = { bot: "LoggySavebot", chats: [], cur: null, msgs: [], more: false, timer: null, stamp: null, chatsStamp: null };
 
   function renderList(animate) {
     const q = $("#q").value.trim().toLowerCase();
@@ -135,6 +134,7 @@
   async function loadChats(animate) {
     const data = await api("/api/chats");
     state.chats = data.chats;
+    state.chatsStamp = data.stamp;
     if (!state.chats.length) return lockScreen(true, true);
     show("list");
     renderList(animate);
@@ -142,7 +142,8 @@
 
   // ───── переписка ─────
   function mediaNode(m) {
-    const src = fileUrl(m.id);
+    const src = m.url;  // подписанная короткоживущая ссылка с сервера, без initData в адресе
+    if (!src) return h("div", { class: "nofile" }, "Файл недоступен");
     const fail = (el) => el.replaceWith(h("div", { class: "nofile" }, "Файл недоступен"));
     let el;
     if (m.type === "photo") {
@@ -205,6 +206,7 @@
     buzz();
     state.cur = c;
     state.msgs = [];
+    state.stamp = null;
     paint($("#c-av"), c.name || c.username);
     $("#c-name").textContent = c.name || (c.username ? "@" + c.username : "Без имени");
     $("#c-sub").textContent = c.username ? "@" + c.username : "";
@@ -214,6 +216,7 @@
       const data = await api("/api/messages", { chat_id: c.id, limit: 50 });
       state.msgs = data.messages;
       state.more = data.more;
+      state.stamp = data.stamp;
       renderThread("bottom");
     } catch (e) { if (e.premium) return lockScreen(false, true); }
   }
@@ -258,13 +261,18 @@
     if (document.hidden) return;
     try {
       if (state.cur) {
-        const data = await api("/api/messages", { chat_id: state.cur.id, limit: 50 });
-        const before = JSON.stringify(state.msgs.slice(-50));
+        const cur = state.cur;
+        const data = await api("/api/messages", { chat_id: cur.id, limit: 50, stamp: state.stamp });
+        if (data.same || state.cur !== cur) return;  // ничего не менялось: не качаем и не перерисовываем
+        state.stamp = data.stamp;
         merge(data.messages);
-        if (JSON.stringify(state.msgs.slice(-50)) !== before) renderThread();
+        renderThread();
       } else if (!views.list.classList.contains("off-right") && views.lock.classList.contains("off-fade")) {
-        const data = await api("/api/chats");
-        if (JSON.stringify(data.chats) !== JSON.stringify(state.chats)) { state.chats = data.chats; renderList(false); }
+        const data = await api("/api/chats", { stamp: state.chatsStamp });
+        if (data.same) return;
+        state.chatsStamp = data.stamp;
+        state.chats = data.chats;
+        renderList(false);
       }
     } catch (e) {}
   }

@@ -15,6 +15,8 @@ except Exception:  # неверный ключ: лучше работать бе
     log.error("ENCRYPT_KEY некорректный: шифрование отключено")
     _f = None
 ENABLED = _f is not None
+UNREADABLE = "[не удалось расшифровать]"
+_warned = False
 
 
 def enc(value: str | None) -> str | None:
@@ -24,10 +26,17 @@ def enc(value: str | None) -> str | None:
 
 
 def dec(value: str | None) -> str | None:
-    """Старые (нешифрованные) записи возвращаются как есть."""
-    if value is None or _f is None or not value.startswith(PREFIX):
+    """Старые (нешифрованные) записи возвращаются как есть.
+    Если ключ потерян или заменён, вместо «enc:...» отдаём заметный маркер и пишем ошибку в лог."""
+    global _warned
+    if value is None or not value.startswith(PREFIX):
         return value
-    try:
-        return _f.decrypt(value[len(PREFIX):].encode()).decode()
-    except InvalidToken:
-        return value
+    if _f is not None:
+        try:
+            return _f.decrypt(value[len(PREFIX):].encode()).decode()
+        except InvalidToken:
+            pass
+    if not _warned:
+        _warned = True
+        log.error("Не удаётся расшифровать записи: ENCRYPT_KEY не задан или не совпадает с тем, которым писали данные")
+    return UNREADABLE

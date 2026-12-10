@@ -84,8 +84,8 @@ class BusinessChat(Base):
 
     owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    name: Mapped[str] = mapped_column(String(256), default="")
-    username: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    name: Mapped[str] = mapped_column(EncText, default="")
+    username: Mapped[str | None] = mapped_column(EncText, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
@@ -94,6 +94,8 @@ class SavedMessage(Base):
     __table_args__ = (
         UniqueConstraint("owner_id", "chat_id", "message_id", name="uq_saved_msg"),
         Index("ix_saved_owner_chat_date", "owner_id", "chat_id", "date"),
+        Index("ix_saved_owner_chat_id", "owner_id", "chat_id", "id"),  # пагинация по id
+        Index("ix_saved_date", "date"),  # очистка по сроку хранения
     )
 
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
@@ -101,7 +103,7 @@ class SavedMessage(Base):
     chat_id: Mapped[int] = mapped_column(BigInteger)
     message_id: Mapped[int] = mapped_column(BigInteger)
     sender_id: Mapped[int] = mapped_column(BigInteger)
-    sender_name: Mapped[str] = mapped_column(String(256), default="")
+    sender_name: Mapped[str] = mapped_column(EncText, default="")
     is_outgoing: Mapped[bool] = mapped_column(Boolean, default=False)  # отправил сам владелец
     content_type: Mapped[str] = mapped_column(String(32), default="text")
     text: Mapped[str | None] = mapped_column(EncText, nullable=True)
@@ -179,6 +181,15 @@ class Payment(Base):
     paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class MediaId(Base):
+    """file_id баннеров: после перезапуска не загружаем картинки заново."""
+
+    __tablename__ = "media_ids"
+
+    name: Mapped[str] = mapped_column(String(64), primary_key=True)
+    file_id: Mapped[str] = mapped_column(String(256))
+
+
 engine = create_async_engine(DATABASE_URL, pool_pre_ping=True)
 Session = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -213,10 +224,37 @@ def _add_missing_columns(sync_conn) -> None:
             sync_conn.execute(text(ddl))
 
 
+# колонки, которые стали шифроваться: у зашифрованного значения длина больше, поэтому в PostgreSQL расширяем до TEXT
+_WIDEN = [("business_chats", "name"), ("business_chats", "username"), ("saved_messages", "sender_name")]
+_INDEXES = [
+    "CREATE INDEX IF NOT EXISTS ix_saved_owner_chat_id ON saved_messages (owner_id, chat_id, id)",
+    "CREATE INDEX IF NOT EXISTS ix_saved_date ON saved_messages (date)",
+]
+
+
+def _widen_columns(sync_conn) -> None:
+    if sync_conn.dialect.name != "postgresql":  # SQLite длину строк не проверяет
+        return
+    insp = inspect(sync_conn)
+    for table, column in _WIDEN:
+        if not insp.has_table(table):
+            continue
+        for col in insp.get_columns(table):
+            if col["name"] == column and getattr(col["type"], "length", None):
+                sync_conn.execute(text(f'ALTER TABLE "{table}" ALTER COLUMN "{column}" TYPE TEXT'))
+
+
+def _ensure_indexes(sync_conn) -> None:
+    for ddl in _INDEXES:
+        sync_conn.execute(text(ddl))
+
+
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         await conn.run_sync(_add_missing_columns)
+        await conn.run_sync(_widen_columns)
+        await conn.run_sync(_ensure_indexes)
 
 
 async def touch_user(s, tg_user) -> User:
@@ -250,3 +288,15 @@ def grant_premium(u: User, plan: str) -> None:
 def revoke_premium(u: User) -> None:
     u.premium_forever = False
     u.premium_until = None
+
+
+def revoke_plan(u: User, plan: str) -> None:
+    """Снимает только срок, который дал этот тариф (для возврата платежа), а не весь Premium."""
+    days = PLANS[plan][1]
+    if days is None:
+        u.premium_forever = False
+        return
+    if u.premium_until:
+        u.premium_until -= timedelta(days=days)
+        if u.premium_until <= now():
+            u.premium_until = None

@@ -95,7 +95,7 @@ async def toggle(c: CallbackQuery):
 
 @router.callback_query(F.data == "chats")
 async def chats_stub(c: CallbackQuery):
-    await c.answer("Мини-апп «Мои чаты» подключим на следующем этапе", show_alert=True)
+    await c.answer("Мини-апп «Мои чаты» пока не настроена администратором", show_alert=True)
 
 
 @router.callback_query(F.data.startswith("soon:"))

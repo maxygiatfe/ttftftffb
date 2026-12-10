@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 
 from aiogram import BaseMiddleware, Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -9,29 +10,57 @@ from aiogram.types import BotCommand, MenuButtonCommands
 
 import os
 
-from .config import ADMIN_IDS, BOT_TOKEN, CRYPTO_TOKEN, DATABASE_URL
+from . import secure
+from .config import ADMIN_IDS, BOT_TOKEN, CRYPTO_TOKEN, DATABASE_URL, SENTRY_DSN
 from .db import Session, User, init_db
 from .handlers import admin, business, features, messages, payments, user
+from .maintenance import media_cache_step, retention_step, supervised
+from .media import load_file_ids
 from .shop import crypto_watcher, seed_promos
 from .web import start_web
 
+BAN_TTL = 15  # секунд: бан/разбан вступает в силу с такой задержкой, зато без запроса к БД на каждый апдейт
+_ban_cache: dict[int, tuple[bool, float]] = {}
+
 
 class BanMiddleware(BaseMiddleware):
-    """Заблокированные пользователи (/ban) бота не слышат."""
+    """Заблокированные пользователи (/ban) бота не слышат. Для бизнес-событий бан проверяется в handlers.messages.get_owner."""
 
     async def __call__(self, handler, event, data):
         tg_user = data.get("event_from_user")
         if tg_user and tg_user.id not in ADMIN_IDS:
-            async with Session() as s:
-                u = await s.get(User, tg_user.id)
-            if u and u.banned:
+            t = time.monotonic()
+            hit = _ban_cache.get(tg_user.id)
+            if hit is None or t - hit[1] > BAN_TTL:
+                async with Session() as s:
+                    u = await s.get(User, tg_user.id)
+                hit = (bool(u and u.banned), t)
+                if len(_ban_cache) > 20000:
+                    _ban_cache.clear()
+                _ban_cache[tg_user.id] = hit
+            if hit[0]:
                 return None
         return await handler(event, data)
 
 
+def init_sentry() -> None:
+    if not SENTRY_DSN:
+        return
+    try:
+        import sentry_sdk
+        sentry_sdk.init(dsn=SENTRY_DSN, traces_sample_rate=0.0)
+        logging.getLogger(__name__).info("Sentry подключён")
+    except ImportError:
+        logging.getLogger(__name__).warning("SENTRY_DSN задан, но пакет sentry-sdk не установлен")
+
+
 async def main() -> None:
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    init_sentry()
+    if not secure.ENABLED:
+        logging.getLogger(__name__).warning("ENCRYPT_KEY не задан: переписки хранятся в базе открытым текстом")
     await init_db()
+    await load_file_ids()
     await seed_promos()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=MemoryStorage())
@@ -49,9 +78,13 @@ async def main() -> None:
                 await bot.send_message(admin_id, "⚠️ Бот работает на SQLite: данные пропадут при деплое. Добавь PostgreSQL в Railway и привяжи DATABASE_URL.")
             except Exception:
                 pass
+    background = [  # храним ссылки, иначе сборщик мусора может убить задачи
+        asyncio.create_task(features.premium_reminder(bot)),
+        asyncio.create_task(supervised(bot, "срок хранения данных", retention_step, 6 * 3600)),
+        asyncio.create_task(supervised(bot, "очистка кэша медиа", media_cache_step, 1800)),
+    ]
     if CRYPTO_TOKEN:
-        asyncio.create_task(crypto_watcher(bot))
-    asyncio.create_task(features.premium_reminder(bot))
+        background.append(asyncio.create_task(crypto_watcher(bot)))
     # business_connection / business_message / deleted_business_messages подхватятся автоматически
     await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
 

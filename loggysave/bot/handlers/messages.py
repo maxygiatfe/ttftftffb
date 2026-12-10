@@ -1,16 +1,22 @@
 """Сохранение переписок из Business-подключений + уведомления об удалении/изменении."""
+import asyncio
 import html
 import logging
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot, F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
+from aiogram.exceptions import TelegramRetryAfter
 from aiogram.types import BusinessMessagesDeleted, CallbackQuery, Message
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .. import helpers, keyboards as k
-from ..db import AutoReplyLog, BusinessChat, MessageVersion, SavedMessage, Session, User, now, touch_user
+from ..config import TZ
+from ..db import (AutoReplyLog, BusinessChat, MessageVersion, SavedMessage, Session, User, engine, now,
+                  touch_user)
 from ..stats import chat_stats, owner_stats
 
 router = Router()
@@ -26,6 +32,10 @@ SENDERS = {
     "animation": "send_animation",
 }
 NO_CAPTION = {"video_note": "send_video_note", "sticker": "send_sticker"}
+TYPE_LABEL = {"photo": "Фото", "video": "Видео", "voice": "Голосовое", "video_note": "Видеосообщение",
+              "audio": "Аудио", "document": "Файл", "animation": "GIF", "sticker": "Стикер"}
+MAX_SEPARATE = 5      # столько удалённых сообщений за раз показываем по одному, остальные одним списком
+SUMMARY_LINES = 15
 
 
 # ───────────────────────── разбор и сохранение ─────────────────────────
@@ -59,6 +69,13 @@ def utc(dt):
 
 
 async def get_owner(s, bot: Bot, conn_id: str | None) -> User | None:
+    """Владелец подключения. Заблокированного владельца бот не обслуживает (BanMiddleware сюда не доходит:
+    в бизнес-событиях from_user это собеседник, а не владелец)."""
+    owner = await _load_owner(s, bot, conn_id)
+    return None if owner is not None and owner.banned else owner
+
+
+async def _load_owner(s, bot: Bot, conn_id: str | None) -> User | None:
     if not conn_id:
         return None
     res = await s.execute(select(User).where(User.connection_id == conn_id))
@@ -95,18 +112,25 @@ async def find_row(s, owner_id: int, chat_id: int, message_id: int) -> SavedMess
     return res.scalars().first()
 
 
-async def save(s, owner: User, m: Message) -> SavedMessage:
-    chat = await s.get(BusinessChat, (owner.id, m.chat.id))
-    if chat is None:
-        chat = BusinessChat(owner_id=owner.id, chat_id=m.chat.id)
-        s.add(chat)
-    chat.name = m.chat.full_name or ""
-    chat.username = m.chat.username
-    chat.updated_at = now()
+def _insert(table):
+    """INSERT с поддержкой ON CONFLICT для обоих диалектов (PostgreSQL на проде, SQLite локально)."""
+    return (pg_insert if engine.dialect.name == "postgresql" else sqlite_insert)(table)
+
+
+async def save(s, owner: User, m: Message) -> SavedMessage | None:
+    """Сохраняет сообщение атомарно: параллельные апдейты (новое сообщение и его правка, повторная доставка)
+    не падают на уникальном ключе, а просто не дублируют запись."""
+    name, username = m.chat.full_name or "", m.chat.username
+    chat_ins = _insert(BusinessChat).values(
+        owner_id=owner.id, chat_id=m.chat.id, name=name, username=username, updated_at=now())
+    await s.execute(chat_ins.on_conflict_do_update(
+        index_elements=["owner_id", "chat_id"],
+        set_={"name": name, "username": username, "updated_at": now()},
+    ))
 
     ctype, text, file_id = extract(m)
     sender = m.from_user
-    row = SavedMessage(
+    await s.execute(_insert(SavedMessage).values(
         owner_id=owner.id,
         chat_id=m.chat.id,
         message_id=m.message_id,
@@ -117,10 +141,8 @@ async def save(s, owner: User, m: Message) -> SavedMessage:
         text=text,
         file_id=file_id,
         date=utc(m.date),
-    )
-    s.add(row)
-    await s.flush()
-    return row
+    ).on_conflict_do_nothing(index_elements=["owner_id", "chat_id", "message_id"]))
+    return await find_row(s, owner.id, m.chat.id, m.message_id)
 
 
 # ───────────────────────── обработчики событий ─────────────────────────
@@ -153,7 +175,7 @@ async def on_command(m: Message, bot: Bot):
         owner = await get_owner(s, bot, m.business_connection_id)
         if owner is None or not m.from_user or m.from_user.id != owner.id:
             raise SkipHandler  # чужое сообщение: обычная обработка
-        today = date.today()
+        today = datetime.now(TZ).date()
         cmd = re.sub(r"\s+", " ", m.text.strip().lower())
         if cmd == ".нг":
             text = helpers.newyear_text(today)
@@ -193,12 +215,12 @@ async def on_message(m: Message, bot: Bot):
         owner = await get_owner(s, bot, m.business_connection_id)
         if owner is None:
             return
-        if await find_row(s, owner.id, m.chat.id, m.message_id) is None:
-            await save(s, owner, m)
+        await save(s, owner, m)
         reply = await autoreply_for(s, owner, m)
         await s.commit()
     if reply:
-        await safe_send(bot.send_message(m.chat.id, html.escape(reply), business_connection_id=m.business_connection_id))
+        await safe_send(lambda: bot.send_message(
+            m.chat.id, html.escape(reply), business_connection_id=m.business_connection_id))
 
 
 @router.edited_business_message()
@@ -299,11 +321,18 @@ def notif_kb(peer, hist_pk: int | None = None, premium: bool = False, imp_pk: in
     return k.kb(rows)
 
 
-async def safe_send(coro):
-    try:
-        await coro
-    except Exception:
-        log.exception("не удалось отправить уведомление")
+async def safe_send(make, tries: int = 3):
+    """Отправка с повтором при flood-limit. make: функция без аргументов, возвращающая корутину."""
+    for _ in range(tries):
+        try:
+            return await make()
+        except TelegramRetryAfter as e:
+            await asyncio.sleep(e.retry_after + 1)
+        except Exception:
+            log.exception("не удалось отправить уведомление")
+            return None
+    log.error("уведомление не отправлено: слишком много повторов из-за лимитов Telegram")
+    return None
 
 
 async def notify_edited(bot: Bot, owner: User, peer, pk: int, old: str | None, new: str | None):
@@ -311,14 +340,14 @@ async def notify_edited(bot: Bot, owner: User, peer, pk: int, old: str | None, n
         return
     who = who_html(peer)
     if not owner.is_premium:
-        await safe_send(bot.send_message(
+        await safe_send(lambda: bot.send_message(
             owner.id,
             f"✏️ <b>Изменено сообщение</b>\n👤 {who}\n\nЧто было написано раньше, видно с Premium.",
             reply_markup=notif_kb(peer, premium=True),
             link_preview_options={"is_disabled": True},
         ))
         return
-    await safe_send(bot.send_message(
+    await safe_send(lambda: bot.send_message(
         owner.id,
         f"✏️ <b>Изменено сообщение</b>\n👤 {who}\n\n<b>Было:</b>\n{quote(old)}<b>Стало:</b>\n{quote(new)}",
         reply_markup=notif_kb(peer, hist_pk=pk, imp_pk=pk),
@@ -326,32 +355,62 @@ async def notify_edited(bot: Bot, owner: User, peer, pk: int, old: str | None, n
     ))
 
 
+async def _send_deleted_one(bot: Bot, owner: User, peer, r: SavedMessage, edited: set[int]):
+    who = who_html(peer)
+    kb = notif_kb(peer, hist_pk=r.id if r.id in edited else None, imp_pk=r.id)
+    head = f"🗑 <b>Удалено сообщение</b>\n👤 {who}"
+
+    def text_msg(extra: str = ""):
+        return lambda: bot.send_message(owner.id, f"{head}{extra}\n\n{quote(r.text)}", reply_markup=kb,
+                                        link_preview_options={"is_disabled": True})
+
+    if r.file_id and r.content_type in SENDERS:
+        cap = head + (f"\n\n{quote(r.text, 700)}" if r.text else "")
+        sent = await safe_send(lambda: getattr(bot, SENDERS[r.content_type])(owner.id, r.file_id, caption=cap, reply_markup=kb))
+        if sent is None:  # файл недоступен (например, устарел file_id): хотя бы текст не теряем
+            await safe_send(text_msg(f"\n<i>({TYPE_LABEL.get(r.content_type, 'файл')} недоступно)</i>"))
+    elif r.file_id and r.content_type in NO_CAPTION:
+        # кружки и стикеры без подписи: сначала медиа, под ним оформленное уведомление
+        await safe_send(lambda: getattr(bot, NO_CAPTION[r.content_type])(owner.id, r.file_id))
+        await safe_send(lambda: bot.send_message(owner.id, head, reply_markup=kb, link_preview_options={"is_disabled": True}))
+    else:
+        await safe_send(text_msg())
+
+
+def _summary_line(r: SavedMessage) -> str:
+    t = (r.text or "").strip().replace("\n", " ")
+    label = TYPE_LABEL.get(r.content_type)
+    if t:
+        t = t[:100] + ("…" if len(t) > 100 else "")
+        return f"• {html.escape(t)}" + (f" <i>({label})</i>" if label else "")
+    return f"• <i>{label or 'Сообщение'}</i>"
+
+
 async def notify_deleted(bot: Bot, owner: User, peer, rows: list[SavedMessage], edited: set[int]):
     if not owner.notify_deleted or not rows:
         return
     who = who_html(peer)
     if not owner.is_premium:
-        await safe_send(bot.send_message(
+        await safe_send(lambda: bot.send_message(
             owner.id,
             f"🗑 <b>Удалено сообщений: {len(rows)}</b>\n👤 {who}\n\nЧто в них было, видно с Premium.",
             reply_markup=notif_kb(peer, premium=True),
             link_preview_options={"is_disabled": True},
         ))
         return
-    for r in rows:
-        kb = notif_kb(peer, hist_pk=r.id if r.id in edited else None, imp_pk=r.id)
-        head = f"🗑 <b>Удалено сообщение</b>\n👤 {who}"
-        if r.file_id and r.content_type in SENDERS:
-            cap = head + (f"\n\n{quote(r.text, 700)}" if r.text else "")
-            await safe_send(getattr(bot, SENDERS[r.content_type])(owner.id, r.file_id, caption=cap, reply_markup=kb))
-        elif r.file_id and r.content_type in NO_CAPTION:
-            # кружки и стикеры без подписи: сначала медиа, под ним оформленное уведомление
-            await safe_send(getattr(bot, NO_CAPTION[r.content_type])(owner.id, r.file_id))
-            await safe_send(bot.send_message(owner.id, head, reply_markup=kb, link_preview_options={"is_disabled": True}))
-        else:
-            await safe_send(bot.send_message(
-                owner.id, f"{head}\n\n{quote(r.text)}", reply_markup=kb, link_preview_options={"is_disabled": True}
-            ))
+    # первые несколько показываем по одному, массовое удаление сворачиваем в один список: так не упираемся в лимиты Telegram
+    for r in rows[:MAX_SEPARATE]:
+        await _send_deleted_one(bot, owner, peer, r, edited)
+        await asyncio.sleep(0.1)
+    rest = rows[MAX_SEPARATE:]
+    if rest:
+        lines = [_summary_line(r) for r in rest[:SUMMARY_LINES]]
+        if len(rest) > SUMMARY_LINES:
+            lines.append(f"…и ещё {len(rest) - SUMMARY_LINES}")
+        await safe_send(lambda: bot.send_message(
+            owner.id, f"🗑 <b>Ещё удалено: {len(rest)}</b>\n👤 {who}\n\n<blockquote>" + "\n".join(lines) + "</blockquote>",
+            reply_markup=notif_kb(peer), link_preview_options={"is_disabled": True},
+        ))
 
 
 @router.callback_query(F.data.startswith("hist:"))

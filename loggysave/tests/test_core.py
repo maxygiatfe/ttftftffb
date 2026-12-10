@@ -1,0 +1,157 @@
+"""Тесты чистой логики. Тесты, которым нужны aiogram/aiohttp/SQLAlchemy, пропускаются, если пакетов нет."""
+import hashlib
+import hmac
+import json
+import os
+import sys
+import time
+from datetime import date
+from pathlib import Path
+from urllib.parse import urlencode
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+os.environ.setdefault("BOT_TOKEN", "123456:TEST")
+os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+
+
+def test_plural():
+    from bot.helpers import plural
+    assert plural(1, "день", "дня", "дней") == "день"
+    assert plural(2, "день", "дня", "дней") == "дня"
+    assert plural(5, "день", "дня", "дней") == "дней"
+    assert plural(11, "день", "дня", "дней") == "дней"
+    assert plural(21, "день", "дня", "дней") == "день"
+    assert plural(112, "день", "дня", "дней") == "дней"
+
+
+def test_newyear():
+    from bot.helpers import newyear_text
+    assert "С Новым годом" in newyear_text(date(2027, 1, 1))
+    assert "1 день" in newyear_text(date(2026, 12, 31))
+    assert "22 дня" in newyear_text(date(2026, 12, 10))
+
+
+def test_encrypt_roundtrip_and_lost_key(monkeypatch):
+    from cryptography.fernet import Fernet
+    monkeypatch.setenv("ENCRYPT_KEY", Fernet.generate_key().decode())
+    import importlib
+    from bot import secure
+    secure = importlib.reload(secure)
+    token = secure.enc("привет")
+    assert token.startswith("enc:") and "привет" not in token
+    assert secure.dec(token) == "привет"
+    assert secure.dec("старый открытый текст") == "старый открытый текст"  # записи до включения шифрования
+    assert secure.dec(None) is None
+    # ключ заменили: вместо «enc:...» показывается маркер
+    monkeypatch.setenv("ENCRYPT_KEY", Fernet.generate_key().decode())
+    secure = importlib.reload(secure)
+    assert secure.dec(token) == secure.UNREADABLE
+    # ключа нет совсем
+    monkeypatch.setenv("ENCRYPT_KEY", "")
+    secure = importlib.reload(secure)
+    assert secure.dec(token) == secure.UNREADABLE
+    assert secure.enc("текст") == "текст"
+
+
+def test_norm_code_lookalikes():
+    pytest.importorskip("aiogram")
+    from bot.shop import norm_code
+    assert norm_code(" ny2027 ") == "NY2027"
+    assert norm_code("АВС") == norm_code("ABC")  # латиница и кириллица считаются одним кодом
+
+
+def test_prices():
+    pytest.importorskip("aiogram")
+    from bot.shop import stars_price, usd_price
+    assert stars_price("month") == 200
+    assert stars_price("month", 27) == 146
+    assert stars_price("week", 99) == 1          # не дешевле 1 звезды
+    assert usd_price("month", 50) == 1.65
+    assert usd_price("week", 99) >= 0.1
+
+
+def test_grant_and_revoke_plan():
+    pytest.importorskip("sqlalchemy")
+    from bot.db import User, grant_premium, now, revoke_plan
+    u = User(id=1)
+    grant_premium(u, "month")
+    assert u.is_premium
+    grant_premium(u, "month")  # продление идёт от конца текущего срока
+    assert (u.premium_until - now()).days >= 59
+    revoke_plan(u, "month")
+    assert 28 <= (u.premium_until - now()).days <= 30
+    revoke_plan(u, "month")
+    assert u.premium_until is None and not u.is_premium
+    grant_premium(u, "forever")
+    assert u.is_premium
+    revoke_plan(u, "forever")
+    assert not u.is_premium
+
+
+def _init_data(token: str, user: dict, auth_date: int) -> str:
+    pairs = {"auth_date": str(auth_date), "user": json.dumps(user)}
+    check = "\n".join(f"{k}={v}" for k, v in sorted(pairs.items()))
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    pairs["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    return urlencode(pairs)
+
+
+def test_validate_init_data():
+    pytest.importorskip("aiohttp")
+    from bot.config import BOT_TOKEN
+    from bot.web import validate_init_data
+    good = _init_data(BOT_TOKEN, {"id": 42}, int(time.time()))
+    assert validate_init_data(good) == {"id": 42}
+    assert validate_init_data(good + "x") is None                                  # подпись нарушена
+    assert validate_init_data(_init_data("other:token", {"id": 42}, int(time.time()))) is None
+    assert validate_init_data(_init_data(BOT_TOKEN, {"id": 42}, int(time.time()) - 86400 * 3)) is None  # устарела
+    assert validate_init_data("") is None
+
+
+def test_file_links_are_bound_to_message_and_owner():
+    pytest.importorskip("aiohttp")
+    from bot.web import _file_sig, file_url
+    url = file_url(10, 7)
+    _, _f, pk, exp, sig = url.split("/")
+    assert pk == "10" and sig == _file_sig(10, 7, int(exp))
+    assert sig != _file_sig(11, 7, int(exp))   # другое сообщение
+    assert sig != _file_sig(10, 8, int(exp))   # другой владелец
+    assert file_url(10, 7) == url              # ссылка стабильна в течение часа: браузер не перезагружает файлы
+
+
+def test_rate_limit():
+    pytest.importorskip("aiohttp")
+    from bot import web
+    web._hits.clear()
+    assert all(web.rate_ok(1) for _ in range(web.RATE_LIMIT))
+    assert not web.rate_ok(1)
+    assert web.rate_ok(2)  # лимит на пользователя, а не общий
+
+
+def test_qint_rejects_garbage():
+    pytest.importorskip("aiohttp")
+    from aiohttp import web as aweb
+    from bot.web import qint
+    assert qint({"limit": "500"}, "limit", 50, 1, 100) == 100
+    assert qint({"limit": "-5"}, "limit", 50, 1, 100) == 1
+    assert qint({}, "limit", 50, 1, 100) == 50
+    with pytest.raises(aweb.HTTPBadRequest):
+        qint({"chat_id": "abc"}, "chat_id")
+
+
+def test_media_cache_cleanup(tmp_path, monkeypatch):
+    pytest.importorskip("aiogram")
+    from bot import maintenance
+    monkeypatch.setattr(maintenance, "MEDIA_CACHE", tmp_path)
+    monkeypatch.setattr(maintenance, "MEDIA_CACHE_TTL_HOURS", 1)
+    old, fresh, part = tmp_path / "1.jpg", tmp_path / "2.jpg", tmp_path / "3.part"
+    for f in (old, fresh, part):
+        f.write_bytes(b"x" * 10)
+    t = time.time() - 7200
+    os.utime(old, (t, t))
+    assert maintenance.clean_media_cache() == 2
+    assert fresh.exists() and not old.exists() and not part.exists()
+    assert maintenance.purge_cached({2}) == 1
+    assert not fresh.exists()

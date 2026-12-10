@@ -11,7 +11,8 @@ from .. import crypto, keyboards as k
 from ..config import BANNER, CRYPTO_TOKEN
 from ..db import PLANS, Payment, Session, UserPromo
 from ..media import show
-from ..shop import activate, active_promo, check_crypto, check_promo, stars_price, usd_price
+from ..maintenance import alert_admins
+from ..shop import activate, active_promo, check_crypto, check_promo, expire_stale_promo_payments, stars_price, usd_price
 
 router = Router()
 log = logging.getLogger(__name__)
@@ -57,6 +58,8 @@ async def create_payment(user_id: int, plan: str, method: str):
         s.add(p)
         await s.flush()
         pid = p.id
+        if promo:
+            await expire_stale_promo_payments(s, user_id, pid)
         await s.commit()
     return pid, amount
 
@@ -123,6 +126,12 @@ async def stars_paid(m: Message, bot: Bot):
         p = await s.get(Payment, pid)
         if p is None:
             return log.error("платёж %s не найден", pid)
+        if p.user_id != m.from_user.id or int(p.amount) != sp.total_amount or p.method != "stars":
+            log.error("платёж %s: не совпали пользователь или сумма", pid)
+            await alert_admins(bot, f"pay-mismatch:{pid}",
+                               f"⚠️ Оплата Stars не совпала со счётом #{pid}: от {m.from_user.id}, {sp.total_amount} ⭐. "
+                               f"Premium не выдан, разберитесь вручную (charge id: {sp.telegram_payment_charge_id}).", cooldown=0)
+            return
         p.external_id = sp.telegram_payment_charge_id  # нужен для возврата звёзд
         await s.commit()
     await activate(bot, pid)

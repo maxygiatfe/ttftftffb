@@ -1,6 +1,6 @@
 """«Мои важные», достижения, автоответчик, список команд, приватность, поддержка оплаты, напоминания о Premium."""
-import asyncio
 import html
+import json
 import logging
 import re
 from datetime import datetime, timedelta
@@ -9,12 +9,14 @@ from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from sqlalchemy import delete, select
 
 from .. import keyboards as k
 from .. import secure
-from ..config import BANNER, PRICES_RUB, PRICES_USD, PRIVACY_URL, SUPPORT_CONTACT, SUPPORT_URL, TERMS_URL
+from ..config import (BANNER, PRICES_RUB, PRICES_USD, PRIVACY_URL, RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM,
+                      SUPPORT_CONTACT, SUPPORT_URL, TERMS_URL, TZ)
+from ..maintenance import purge_cached, supervised
 from ..db import (PLANS, AutoReplyLog, Bookmark, BusinessChat, MessageVersion, Payment, SavedMessage, Session, User,
                   now, touch_user)
 from ..emoji import te
@@ -147,7 +149,7 @@ async def dot_commands_in_bot(m: Message):
     """Команды прямо в чате с ботом: .итог и .статистика."""
     async with Session() as s:
         if m.text.strip().lower() == ".итог":
-            year = datetime.now().year
+            year = datetime.now(TZ).year
             st = await owner_stats(s, m.from_user.id, since=datetime(year, 1, 1))
             text = year_summary(st, year)
         else:
@@ -236,25 +238,42 @@ async def autoreply_save(m: Message, state: FSMContext):
 
 # ───────────────────────── Приватность и данные ─────────────────────────
 
+def _retention_text() -> str:
+    parts = []
+    if RETENTION_DAYS_FREE > 0:
+        parts.append(f"без Premium переписки хранятся {RETENTION_DAYS_FREE} дн.")
+    if RETENTION_DAYS_PREMIUM > 0:
+        parts.append(f"с Premium: {RETENTION_DAYS_PREMIUM} дн.")
+    elif RETENTION_DAYS_FREE > 0:
+        parts.append("с Premium без срока")
+    if not parts:
+        return "Срок хранения не ограничен, пока вы не удалите данные сами."
+    return "Срок хранения: " + ", ".join(parts) + ". Сообщения из «Мои важные» не удаляются автоматически."
+
+
 @router.message(Command("privacy"))
 async def privacy(m: Message):
-    enc = "Тексты сообщений в базе хранятся в зашифрованном виде.\n" if secure.ENABLED else ""
+    enc = "Тексты сообщений и имена собеседников в базе хранятся в зашифрованном виде.\n" if secure.ENABLED else ""
     await m.answer(
         "<b>Конфиденциальность</b>\n\n"
         "<b>Что хранит бот:</b> переписки из чатов, к которым вы подключили его через «Автоматизация чатов» "
-        "(тексты, ссылки на файлы, время), историю правок и ваши настройки.\n"
+        "(тексты, ссылки на файлы, время, имена и юзернеймы собеседников), историю правок и ваши настройки. "
+        "Это значит, что сохраняются и сообщения ваших собеседников, а они об этом не уведомляются: "
+        "используйте бота с учётом законов вашей страны и права собеседников на тайну переписки.\n"
         "<b>Зачем:</b> показать вам удалённые и изменённые сообщения и список «Мои чаты».\n"
         f"<b>Кто видит:</b> вы через бота и мини-апп. Техническая сторона базы доступна владельцу бота. {enc}"
+        f"{_retention_text()}\n"
         "Чаты, которые вы не подключали, бот не читает.\n\n"
+        "Выгрузить свои данные: /export\n"
         "Удалить всё сохранённое: /delete_my_data",
-        reply_markup=k.kb([[k.btn("Политика конфиденциальности", url=PRIVACY_URL, icon="SHIELD")]]),
+        reply_markup=k.kb([[k.btn("Политика конфиденциальности", url=PRIVACY_URL, icon="SHIELD")]]) if PRIVACY_URL else None,
     )
 
 
 @router.message(Command("terms"))
 async def terms(m: Message):
     await m.answer("<b>Пользовательское соглашение</b>\n\nУсловия использования сервиса и оплаты.",
-                   reply_markup=k.kb([[k.btn("Пользовательское соглашение", url=TERMS_URL, icon="COMMANDS")]]))
+                   reply_markup=k.kb([[k.btn("Пользовательское соглашение", url=TERMS_URL, icon="COMMANDS")]]) if TERMS_URL else None)
 
 
 def tariffs_screen():
@@ -263,7 +282,7 @@ def tariffs_screen():
 
 @router.message(Command("tariffs"))
 async def tariffs_cmd(m: Message):
-    await m.answer(tariffs_screen(), reply_markup=k.kb(k.docs_rows()))
+    await m.answer(tariffs_screen(), reply_markup=k.kb(k.docs_rows()) if k.docs_rows() else None)
 
 
 @router.callback_query(F.data.startswith("tariffs:"))
@@ -276,7 +295,8 @@ async def tariffs_cb(c: CallbackQuery):
 @router.message(Command("delete_my_data"))
 async def delete_my_data(m: Message):
     await m.answer(
-        "Удалить все сохранённые переписки, историю правок и «Мои важные»? Это нельзя отменить.\n\n"
+        "Удалить все сохранённые переписки, историю правок и «Мои важные»? Это нельзя отменить. "
+        "Сначала можно выгрузить данные: /export\n\n"
         "Premium, платежи и настройки останутся. Пока бот подключён, новые сообщения снова будут сохраняться.",
         reply_markup=k.kb([[k.btn("Да, удалить", cb="del:yes", style="danger")],
                            [k.btn("Отмена", cb="del:no", style="success")]]),
@@ -294,14 +314,55 @@ async def delete_confirm(c: CallbackQuery):
     uid = c.from_user.id
     async with Session() as s:
         mine = select(SavedMessage.id).where(SavedMessage.owner_id == uid)
+        my_ids = set((await s.execute(mine)).scalars().all())
         await s.execute(delete(Bookmark).where(Bookmark.owner_id == uid))
         await s.execute(delete(MessageVersion).where(MessageVersion.message_pk.in_(mine)))
         res = await s.execute(delete(SavedMessage).where(SavedMessage.owner_id == uid))
         await s.execute(delete(BusinessChat).where(BusinessChat.owner_id == uid))
         await s.execute(delete(AutoReplyLog).where(AutoReplyLog.owner_id == uid))
         await s.commit()
+    purge_cached(my_ids)  # скачанные для мини-аппа файлы тоже удаляем
     await c.message.edit_text(f"Готово. Удалено сообщений: {res.rowcount}.")
     await c.answer()
+
+
+# ───────────────────────── Выгрузка данных ─────────────────────────
+
+EXPORT_LIMIT = 50000
+
+
+@router.message(Command("export"))
+async def export_data(m: Message):
+    """Файл JSON со всеми сохранёнными сообщениями пользователя (тексты и метаданные, без самих файлов)."""
+    uid = m.from_user.id
+    async with Session() as s:
+        rows = (await s.execute(
+            select(SavedMessage).where(SavedMessage.owner_id == uid).order_by(SavedMessage.id).limit(EXPORT_LIMIT + 1)
+        )).scalars().all()
+        truncated = len(rows) > EXPORT_LIMIT
+        rows = rows[:EXPORT_LIMIT]
+        ids = [r.id for r in rows]
+        versions: dict[int, list] = {}
+        for i in range(0, len(ids), 500):
+            res = await s.execute(select(MessageVersion).where(MessageVersion.message_pk.in_(ids[i:i + 500])).order_by(MessageVersion.id))
+            for v in res.scalars():
+                versions.setdefault(v.message_pk, []).append({"text": v.text, "saved_at": v.created_at.isoformat()})
+    if not rows:
+        return await m.answer("Сохранённых сообщений пока нет.")
+    data = {
+        "exported_at": now().isoformat() + "Z",
+        "truncated": truncated,
+        "messages": [{
+            "chat_id": r.chat_id, "message_id": r.message_id, "from": r.sender_name,
+            "outgoing": r.is_outgoing, "type": r.content_type, "text": r.text,
+            "date": r.date.isoformat(), "edited_at": r.edited_at.isoformat() if r.edited_at else None,
+            "deleted_at": r.deleted_at.isoformat() if r.deleted_at else None,
+            "previous_versions": versions.get(r.id, []),
+        } for r in rows],
+    }
+    blob = json.dumps(data, ensure_ascii=False, indent=1).encode()
+    await m.answer_document(BufferedInputFile(blob, filename="loggysave_export.json"),
+                            caption=f"Сообщений в файле: {len(rows)}" + (f" (последние {EXPORT_LIMIT} не вошли)" if truncated else ""))
 
 
 # ───────────────────────── Поддержка оплаты ─────────────────────────
@@ -327,30 +388,29 @@ async def paysupport(m: Message):
 
 # ───────────────────────── Напоминание об окончании Premium ─────────────────────────
 
+async def premium_reminder_once(bot: Bot) -> None:
+    async with Session() as s:
+        soon = now() + timedelta(days=3)
+        users = (await s.execute(select(User).where(
+            User.premium_forever.is_not(True), User.banned.is_not(True),
+            User.premium_until.is_not(None), User.premium_until > now(), User.premium_until <= soon,
+        ))).scalars().all()
+        for u in users:
+            if u.expiry_notified == u.premium_until:
+                continue
+            u.expiry_notified = u.premium_until  # помечаем сразу: даже если отправка не удалась, не спамим
+            try:
+                await bot.send_message(
+                    u.id,
+                    f"{te('PREMIUM', '🙂')} <b>Premium скоро закончится</b>\n\n"
+                    f"Действует до {u.premium_until:%d.%m.%Y}. Продлите, чтобы бот не перестал показывать "
+                    "удалённые и изменённые сообщения.",
+                    reply_markup=k.kb([[k.btn("Продлить", cb="premium:menu", style="success", icon="PREMIUM")]]),
+                )
+            except Exception:
+                log.info("не удалось отправить напоминание пользователю %s", u.id)
+        await s.commit()
+
+
 async def premium_reminder(bot: Bot) -> None:
-    while True:
-        try:
-            async with Session() as s:
-                soon = now() + timedelta(days=3)
-                users = (await s.execute(select(User).where(
-                    User.premium_forever.is_not(True), User.banned.is_not(True),
-                    User.premium_until.is_not(None), User.premium_until > now(), User.premium_until <= soon,
-                ))).scalars().all()
-                for u in users:
-                    if u.expiry_notified == u.premium_until:
-                        continue
-                    u.expiry_notified = u.premium_until  # помечаем сразу: даже если отправка не удалась, не спамим
-                    try:
-                        await bot.send_message(
-                            u.id,
-                            f"{te('PREMIUM', '🙂')} <b>Premium скоро закончится</b>\n\n"
-                            f"Действует до {u.premium_until:%d.%m.%Y}. Продлите, чтобы бот не перестал показывать "
-                            "удалённые и изменённые сообщения.",
-                            reply_markup=k.kb([[k.btn("Продлить", cb="premium:menu", style="success", icon="PREMIUM")]]),
-                        )
-                    except Exception:
-                        log.info("не удалось отправить напоминание пользователю %s", u.id)
-                await s.commit()
-        except Exception:
-            log.exception("ошибка напоминаний о Premium")
-        await asyncio.sleep(3600)
+    await supervised(bot, "напоминания о Premium", lambda: premium_reminder_once(bot), 3600)

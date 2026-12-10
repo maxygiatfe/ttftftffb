@@ -15,7 +15,7 @@ from sqlalchemy import func, or_, select
 from .. import secure
 from ..config import ADMIN_IDS, BOT_USERNAME, CRYPTO_TOKEN, PRIVACY_URL, SUPPORT_CONTACT, TERMS_URL, WEBAPP_URL
 from ..db import (PLANS, Payment, Promo, SavedMessage, Session, User, engine, find_user, grant_premium, now,
-                  revoke_premium)
+                  revoke_plan, revoke_premium)
 from ..emoji import te
 from ..keyboards import btn, kb
 from ..shop import norm_code
@@ -653,7 +653,7 @@ async def payment_open(c: CallbackQuery):
 @router.callback_query(F.data.regexp(r"^adm:rf:\d+$"))
 async def refund_ask(c: CallbackQuery):
     pid = int(c.data.split(":")[2])
-    await edit(c, f"Вернуть звёзды по платежу #{pid}? Premium пользователя будет снят. Отменить это нельзя.",
+    await edit(c, f"Вернуть звёзды по платежу #{pid}? Оплаченный им срок Premium будет снят. Отменить это нельзя.",
                kb([[btn("Да, вернуть", cb=f"adm:rfy:{pid}", style="danger")], [btn("Отмена", cb=f"adm:p:{pid}", style="success")]]))
     await c.answer()
 
@@ -669,11 +669,11 @@ async def do_refund(bot: Bot, pid: int) -> tuple[bool, str]:
             return False, f"Telegram не вернул звёзды: {esc(e)}"
         p.status = "refunded"
         u = await s.get(User, p.user_id)
-        if u:
-            revoke_premium(u)
+        if u and p.plan in PLANS:
+            revoke_plan(u, p.plan)  # снимаем только срок, купленный этим платежом
         await s.commit()
-    await notify(bot, p.user_id, "Платёж возвращён, Premium отключён.")
-    return True, f"Платёж #{pid} возвращён, Premium снят."
+    await notify(bot, p.user_id, "Платёж возвращён, оплаченный им срок Premium снят.")
+    return True, f"Платёж #{pid} возвращён, оплаченный срок Premium снят."
 
 
 @router.callback_query(F.data.regexp(r"^adm:rfy:\d+$"))
@@ -688,7 +688,7 @@ async def refund_do(c: CallbackQuery, bot: Bot):
 async def refund_cmd(m: Message, command: CommandObject, bot: Bot):
     arg = (command.args or "").strip()
     if not arg.isdigit():
-        return await m.answer("Формат: /refund &lt;номер платежа&gt;. Только оплата звёздами. Premium пользователя будет снят.")
+        return await m.answer("Формат: /refund &lt;номер платежа&gt;. Только оплата звёздами. Оплаченный этим платежом срок Premium будет снят.")
     ok, msg = await do_refund(bot, int(arg))
     await m.answer(f"{te('OK', '✅') if ok else '⚠️'} {msg}")
 
