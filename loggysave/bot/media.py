@@ -19,6 +19,10 @@ async def load_file_ids() -> None:
     try:
         async with Session() as s:
             for row in (await s.execute(select(MediaId))).scalars():
+                # Инструкцию всегда берём из assets/guide.png после деплоя,
+                # чтобы Telegram не продолжал отдавать старый сохранённый file_id.
+                if row.name == "guide.png":
+                    continue
                 _file_ids[row.name] = row.file_id
     except Exception:
         log.exception("не удалось загрузить file_id баннеров")
