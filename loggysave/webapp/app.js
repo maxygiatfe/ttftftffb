@@ -413,7 +413,9 @@
         switchRow("Об удалённых сообщениях", null, s.notify_deleted, (v) => saveSetting({ notify_deleted: v })),
         switchRow("Об изменённых сообщениях", null, s.notify_edited, (v) => saveSetting({ notify_edited: v })),
         switchRow("Автоответчик", s.autoreply_text ? null : "Текст задаётся в боте: кнопка «Автоответчик»",
-          s.autoreply_on, (v) => saveSetting({ autoreply_on: v }), !s.autoreply_text)));
+          s.autoreply_on, (v) => saveSetting({ autoreply_on: v }), !s.autoreply_text),
+        me.ai_enabled ? switchRow("ИИ-ответы", "Инструкция для ИИ задаётся в боте: «Автоответчик». ИИ отвечает с пометкой",
+          s.ai_on, (v) => saveSetting({ ai_on: v })) : null));
     }
 
     const ref = me.referral;

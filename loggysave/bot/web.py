@@ -12,7 +12,8 @@ from aiohttp import web
 from sqlalchemy import func, select
 
 from . import rollypay
-from .config import (BOT_TOKEN, BOT_USERNAME, MEDIA_CACHE as CACHE, PORT, PRIVACY_URL, REF_BONUS_DAYS,
+from . import ai as ai_mod
+from .config import (AI_ENABLED, BOT_TOKEN, BOT_USERNAME, MEDIA_CACHE as CACHE, PORT, PRIVACY_URL, REF_BONUS_DAYS,
                      RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM, ROLLYPAY_SIGNING_SECRET, SUPPORT_URL, TERMS_URL,
                      TRIAL_DAYS, WEBAPP_DIR)
 from .db import Bookmark, BusinessChat, MessageVersion, SavedMessage, Session, User
@@ -149,7 +150,9 @@ async def me_payload(s, u: User | None, uid: int) -> dict:
             "notify_edited": bool(u and u.notify_edited),
             "autoreply_on": bool(u and u.autoreply_on),
             "autoreply_text": bool(u and u.autoreply_text),
+            "ai_on": bool(u and u.ai_on),
         },
+        "ai_enabled": AI_ENABLED,
         "retention_days": (RETENTION_DAYS_PREMIUM if premium else RETENTION_DAYS_FREE),
         "links": {"privacy": PRIVACY_URL, "terms": TERMS_URL, "support": SUPPORT_URL},
         "referral": {"link": ref_link(uid), "bonus_per_invite": REF_BONUS_DAYS, **await ref_stats(s, uid)},
@@ -192,6 +195,13 @@ async def api_settings(request: web.Request):
             if want and not u.autoreply_text:
                 return web.json_response({"error": "no_text"}, status=409)  # текст автоответа задаётся в боте
             u.autoreply_on = want
+        if "ai_on" in body:
+            want = bool(body["ai_on"])
+            if want and not AI_ENABLED:
+                return web.json_response({"error": "unavailable"}, status=409)
+            u.ai_on = want
+            if want and not u.ai_prompt:
+                u.ai_prompt = ai_mod.DEFAULT_PROMPT
         await s.commit()
         return web.json_response(await me_payload(s, u, uid))
 

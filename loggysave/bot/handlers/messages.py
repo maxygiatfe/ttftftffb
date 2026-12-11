@@ -9,15 +9,16 @@ from aiogram import Bot, F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.exceptions import TelegramRetryAfter
 from aiogram.types import BusinessMessagesDeleted, CallbackQuery, Message
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from .. import helpers, keyboards as k
-from ..config import TZ
+from .. import ai, helpers, keyboards as k
+from ..config import (AI_BUSY_MINUTES, AI_ENABLED, AI_MAX_PER_DAY, AI_MAX_PER_HOUR, AI_REPLY_PREFIX, TZ)
 from ..emoji import te
-from ..db import (AutoReplyLog, BusinessChat, MessageVersion, SavedMessage, Session, User, engine, now,
-                  touch_user)
+from ..db import (AiLog, AutoReplyLog, BusinessChat, MessageVersion, MutedChat, SavedMessage, Session, User, engine,
+                  now, touch_user)
+from ..maintenance import alert_admins
 from ..stats import chat_stats, owner_stats
 
 router = Router()
@@ -149,6 +150,83 @@ async def save(s, owner: User, m: Message) -> SavedMessage | None:
 # ───────────────────────── обработчики событий ─────────────────────────
 
 AUTOREPLY_COOLDOWN = timedelta(hours=12)
+AI_DEBOUNCE = 3  # секунд ждём: человек часто пишет несколькими сообщениями подряд, отвечаем один раз на все
+_ai_busy: set[tuple[int, int]] = set()
+
+
+async def ai_prepare(s, owner: User, m: Message) -> dict | None:
+    """Решает, отвечать ли ИИ, и резервирует ответ в лимите. Ничего не шлёт."""
+    if not (AI_ENABLED and owner.ai_on and owner.is_premium):
+        return None
+    sender = m.from_user
+    if sender is None or sender.id == owner.id or sender.is_bot or not (m.text and m.text.strip()):
+        return None  # отвечаем только на текст живых людей, ботам нет (иначе возможна бесконечная переписка двух ботов)
+    t = now()
+    # владелец сам писал в этот чат недавно: не вмешиваемся (свои же ответы ИИ при этом не считаем)
+    ai_ids = select(AiLog.message_id).where(AiLog.owner_id == owner.id, AiLog.chat_id == m.chat.id, AiLog.message_id.is_not(None))
+    last_own = await s.scalar(select(func.max(SavedMessage.date)).where(
+        SavedMessage.owner_id == owner.id, SavedMessage.chat_id == m.chat.id, SavedMessage.is_outgoing.is_(True),
+        SavedMessage.message_id.not_in(ai_ids)))
+    if last_own and t - last_own < timedelta(minutes=AI_BUSY_MINUTES):
+        return None
+    per_hour = await s.scalar(select(func.count()).select_from(AiLog).where(
+        AiLog.owner_id == owner.id, AiLog.chat_id == m.chat.id, AiLog.created_at > t - timedelta(hours=1)))
+    per_day = await s.scalar(select(func.count()).select_from(AiLog).where(
+        AiLog.owner_id == owner.id, AiLog.created_at > t - timedelta(days=1)))
+    if (per_hour or 0) >= AI_MAX_PER_HOUR or (per_day or 0) >= AI_MAX_PER_DAY:
+        return None
+    row = AiLog(owner_id=owner.id, chat_id=m.chat.id)
+    s.add(row)
+    await s.flush()
+    return {"log_id": row.id, "owner_id": owner.id, "name": owner.first_name, "prompt": owner.ai_prompt}
+
+
+async def _ai_history(owner_id: int, chat_id: int) -> list[tuple[bool, str]]:
+    async with Session() as s:
+        rows = (await s.execute(
+            select(SavedMessage.is_outgoing, SavedMessage.text).where(
+                SavedMessage.owner_id == owner_id, SavedMessage.chat_id == chat_id, SavedMessage.text.is_not(None),
+                SavedMessage.deleted_at.is_(None),
+            ).order_by(SavedMessage.id.desc()).limit(ai.CONTEXT_MESSAGES))).all()
+    return [(bool(o), t) for o, t in reversed(rows)]
+
+
+async def _ai_release(log_id: int) -> None:
+    """Ответ не ушёл: возвращаем запись из лимита."""
+    async with Session() as s:
+        await s.execute(delete(AiLog).where(AiLog.id == log_id))
+        await s.commit()
+
+
+async def ai_respond(bot: Bot, chat_id: int, conn_id: str, job: dict) -> None:
+    key = (job["owner_id"], chat_id)
+    if key in _ai_busy:  # на предыдущее сообщение этого чата уже готовится ответ
+        return await _ai_release(job["log_id"])
+    _ai_busy.add(key)
+    try:
+        await asyncio.sleep(AI_DEBOUNCE)
+        history = await _ai_history(job["owner_id"], chat_id)
+        try:
+            await bot.send_chat_action(chat_id, "typing", business_connection_id=conn_id)
+        except Exception:
+            pass
+        text = await ai.generate(job["name"], job["prompt"], history)
+        if not text:
+            return await _ai_release(job["log_id"])
+        sent = await safe_send(lambda: bot.send_message(chat_id, html.escape(AI_REPLY_PREFIX + text), business_connection_id=conn_id))
+        if sent is None:
+            return await _ai_release(job["log_id"])
+        async with Session() as s:
+            row = await s.get(AiLog, job["log_id"])
+            if row:
+                row.message_id = sent.message_id
+            await s.commit()
+    except Exception as e:
+        log.exception("ИИ-автоответчик: ошибка")
+        await alert_admins(bot, "ai-error", f"⚠️ ИИ-автоответчик не сработал: {type(e).__name__}: {e}"[:500], cooldown=1800)
+        await _ai_release(job["log_id"])
+    finally:
+        _ai_busy.discard(key)
 
 
 async def autoreply_for(s, owner: User, m: Message) -> str | None:
@@ -168,9 +246,9 @@ async def autoreply_for(s, owner: User, m: Message) -> str | None:
     return owner.autoreply_text
 
 
-@router.business_message(F.text.regexp(r"^\.(нг|итог|наша\s+стата|команды)\s*$", flags=re.IGNORECASE))
+@router.business_message(F.text.regexp(helpers.CHAT_CMD_RE, flags=re.IGNORECASE))
 async def on_command(m: Message, bot: Bot):
-    """Команды владельца прямо в чатах: .нг, .итог, .наша стата, .команды. Команда удаляется, вместо неё уходит результат."""
+    """Команды владельца прямо в чатах: .нг, .итог, .наша стата, .мут, .размут, .команды. Команда удаляется, вместо неё уходит результат."""
     to_owner = False
     async with Session() as s:
         owner = await get_owner(s, bot, m.business_connection_id)
@@ -185,6 +263,25 @@ async def on_command(m: Message, bot: Bot):
             text = helpers.year_summary(st, today.year)
         elif cmd == ".наша стата":
             text = helpers.chat_summary(await chat_stats(s, owner.id, m.chat.id))
+        elif cmd in (".мут", ".размут"):  # результат видит только владелец, собеседнику ничего не уходит
+            peer = await peer_info(s, owner.id, m.chat.id, m.chat.full_name or "")
+            row = await s.get(MutedChat, (owner.id, m.chat.id))
+            if cmd == ".мут" and not owner.is_premium:
+                text = f"{te('WARN', '⚠️')} Команда <code>.мут</code> доступна с Premium."
+            elif cmd == ".мут":
+                if row is None:
+                    s.add(MutedChat(owner_id=owner.id, chat_id=m.chat.id))
+                no_right = "" if (owner.rights or {}).get("can_delete_all_messages") else (
+                    f"\n\n{te('WARN', '⚠️')} Боту не выдано право «Удаление любых сообщений»: без него новые сообщения "
+                    "удаляться не будут. Включите его в «Автоматизация чатов».")
+                text = (f"{te('OFF', '🔕')} <b>Собеседник заглушен:</b> {who_html(peer)}\n\n"
+                        "Его новые сообщения сразу удаляются, а бот в этом чате молчит: без автоответов, ИИ и уведомлений. "
+                        "Копии сообщений остаются у вас в «Мои чаты».\nСнять: <code>.размут</code> в этом чате." + no_right)
+            else:
+                if row is not None:
+                    await s.delete(row)
+                text = f"{te('ON', '🔔')} <b>Собеседник размучен:</b> {who_html(peer)}"
+            to_owner = True
         else:  # .команды: список уходит только владельцу, в чат с собеседником ничего не пишем
             text, to_owner = helpers.chat_commands_text(), True
         await s.commit()
@@ -209,16 +306,49 @@ async def _send_command_result(bot: Bot, m: Message, owner_id: int, text: str, t
         await bot.send_message(m.chat.id, text, business_connection_id=m.business_connection_id)
 
 
+async def is_muted(s, owner_id: int, chat_id: int) -> bool:
+    return await s.get(MutedChat, (owner_id, chat_id)) is not None
+
+
+def _from_other(owner: User, m: Message) -> bool:
+    return m.from_user is not None and m.from_user.id != owner.id
+
+
+_mute_warned: dict[tuple[int, int], datetime] = {}
+
+
+async def delete_muted(bot: Bot, owner: User, m: Message) -> None:
+    """Мут собеседника: сообщение удаляется сразу. Нужно право «Удаление любых сообщений»."""
+    if not (owner.rights or {}).get("can_delete_all_messages"):
+        key, t = (owner.id, m.chat.id), now()
+        if key not in _mute_warned or t - _mute_warned[key] > timedelta(hours=6):  # предупреждаем не чаще раза в 6 часов
+            _mute_warned[key] = t
+            await safe_send(lambda: bot.send_message(
+                owner.id, f"{te('WARN', '⚠️')} Не могу удалить сообщение заглушённого собеседника: боту не выдано право "
+                          "«Удаление любых сообщений». Включите его в «Автоматизация чатов»."))
+        return
+    await safe_send(lambda: bot.delete_business_messages(m.business_connection_id, [m.message_id]))
+
+
 @router.business_message()
 async def on_message(m: Message, bot: Bot):
-    reply = None
+    reply, job, kill = None, None, False
     async with Session() as s:
         owner = await get_owner(s, bot, m.business_connection_id)
         if owner is None:
             return
         await save(s, owner, m)
-        reply = await autoreply_for(s, owner, m)
+        if await is_muted(s, owner.id, m.chat.id):
+            kill = _from_other(owner, m) and owner.is_premium  # заглушённый собеседник: сообщение удаляем
+        else:
+            job = await ai_prepare(s, owner, m)
+            if job is None:  # ИИ не отвечает: может сработать обычный автоответ
+                reply = await autoreply_for(s, owner, m)
         await s.commit()
+    if kill:
+        await delete_muted(bot, owner, m)
+    if job:
+        await ai_respond(bot, m.chat.id, m.business_connection_id, job)
     if reply:
         await safe_send(lambda: bot.send_message(
             m.chat.id, html.escape(reply), business_connection_id=m.business_connection_id))
@@ -231,6 +361,7 @@ async def on_edited(m: Message, bot: Bot):
         owner = await get_owner(s, bot, m.business_connection_id)
         if owner is None:
             return
+        kill = _from_other(owner, m) and owner.is_premium and await is_muted(s, owner.id, m.chat.id)
         row = await find_row(s, owner.id, m.chat.id, m.message_id)
         if row is None:  # раньше не видели это сообщение
             await save(s, owner, m)
@@ -242,10 +373,12 @@ async def on_edited(m: Message, bot: Bot):
             if old != text:
                 s.add(MessageVersion(message_pk=row.id, text=old))
                 row.text, row.edited_at = text, now()
-                if not row.is_outgoing:
+                if not row.is_outgoing and not await is_muted(s, owner.id, row.chat_id):
                     peer = await peer_info(s, owner.id, row.chat_id, row.sender_name)
                     notify = (peer, row.id, old, text)
         await s.commit()
+    if kill:
+        await delete_muted(bot, owner, m)
     if notify:
         await notify_edited(bot, owner, *notify)
 
@@ -267,7 +400,8 @@ async def on_deleted(ev: BusinessMessagesDeleted, bot: Bot):
         rows = [r for r in res.scalars().all()]
         for r in rows:
             r.deleted_at = now()
-        incoming = [r for r in rows if not r.is_outgoing]
+        muted = await is_muted(s, owner.id, ev.chat.id)
+        incoming = [] if muted else [r for r in rows if not r.is_outgoing]
         edited = set()
         peer = None
         if incoming:

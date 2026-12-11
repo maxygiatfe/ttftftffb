@@ -77,3 +77,12 @@ ROLLYPAY_ENABLED = bool(ROLLYPAY_API_KEY)
 # Какие способы RollyPay показывать кнопками: sbp, card, crypto. По умолчанию только СБП:
 # карты и крипта должны быть подключены к кассе. Если подключите, добавьте, например, ROLLYPAY_METHODS=sbp,card
 ROLLYPAY_METHODS = [m for m in (x.strip() for x in os.getenv("ROLLYPAY_METHODS", "sbp").split(",")) if m in ("sbp", "card", "crypto")] or ["sbp"]
+
+# ---- ИИ-автоответчик (Claude через Anthropic API) ----
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+AI_MODEL = os.getenv("AI_MODEL", "claude-haiku-5-5").strip()          # быстрая и недорогая модель
+AI_ENABLED = bool(ANTHROPIC_API_KEY)
+AI_REPLY_PREFIX = os.getenv("AI_REPLY_PREFIX", "🤖 ")                 # метка, что отвечает ИИ (пусто = без метки)
+AI_MAX_PER_HOUR = int(os.getenv("AI_MAX_PER_HOUR", "6"))              # ответов ИИ в один чат за час
+AI_MAX_PER_DAY = int(os.getenv("AI_MAX_PER_DAY", "150"))              # ответов ИИ у одного владельца за сутки
+AI_BUSY_MINUTES = int(os.getenv("AI_BUSY_MINUTES", "10"))             # если вы сами писали в чат недавно, ИИ молчит

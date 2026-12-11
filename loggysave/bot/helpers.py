@@ -2,7 +2,7 @@
 import html
 from datetime import date
 
-from .config import CRYPTO_TOKEN, ROLLYPAY_ENABLED, ROLLYPAY_METHODS
+from .config import AI_ENABLED, CRYPTO_TOKEN, ROLLYPAY_ENABLED, ROLLYPAY_METHODS
 from .emoji import te
 
 
@@ -90,11 +90,12 @@ def premium_text(rows: list[dict], pct: int = 0, code: str | None = None) -> str
         f"{te('PREMIUM', '🙂')} <b>LoggySave Premium</b>\n\n"
         f"<blockquote>— {te('AUTOREPLY', '💬')} Сохранение чатов и мини-апп «Мои чаты»\n"
         f"— {te('NOTIFY', '🔔')} Удалённые и изменённые сообщения, история правок\n"
-        f"— {te('AUTOREPLY', '💬')} Автоответчик от вашего имени\n"
+        f"— {te('AUTOREPLY', '💬')} Автоответчик" + (" и ИИ-ответы" if AI_ENABLED else "") + " от вашего имени\n"
         f"— {te('PIN', '📌')} «Мои важные» и команды прямо в чатах</blockquote>\n\n"
         f"<b>{head}</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>\n\n"
         f"{te('CARD', '💳')} Оплата: {pay_methods_text()}\n"
-        "<i>Скоро: ИИ-автоответчик и Telegram-статус, в покупку пока не входят.</i>"
+        + ("<i>Скоро: Telegram-статус, в покупку пока не входит.</i>" if AI_ENABLED
+           else "<i>Скоро: ИИ-автоответчик и Telegram-статус, в покупку пока не входят.</i>")
     )
 
 
@@ -115,6 +116,9 @@ def tariffs_text(plans: dict, usd: dict, rub: dict) -> str:
     )
 
 
+CHAT_CMD_RE = r"^\.(нг|итог|наша\s+стата|команды|мут|размут)\s*$"  # команды владельца в чатах
+
+
 def commands_menu_text() -> str:
     return (
         f"{te('COMMANDS', '📋')} <b>КОМАНДЫ</b>\n\n"
@@ -129,6 +133,9 @@ def chat_commands_text() -> str:
         "<code>.нг</code> — сколько дней до Нового года\n\n"
         "<code>.итог</code> — ваши итоги года в LoggySave\n\n"
         "<code>.наша стата</code> — статистика этой переписки\n\n"
+        "<code>.мут</code> — заглушить собеседника: его новые сообщения сразу удаляются, бот в этом чате молчит. "
+        "Нужны Premium и право «Удаление любых сообщений»\n\n"
+        "<code>.размут</code> — снять мут\n\n"
         "<code>.команды</code> — прислать этот список вам в бот\n\n"
         "<blockquote>Команды пишите с точкой в начале, в личных сообщениях. Результат (кроме .команды) увидит и собеседник. "
         "Чтобы сама команда исчезала, выдайте боту право «удалять свои» сообщения.</blockquote>"

@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, or_, select
 
 from .config import (ADMIN_IDS, MEDIA_CACHE, MEDIA_CACHE_MAX_MB, MEDIA_CACHE_TTL_HOURS, RETENTION_DAYS_FREE,
                      RETENTION_DAYS_PREMIUM)
-from .db import Bookmark, MessageVersion, SavedMessage, Session, User, now
+from .db import AiLog, Bookmark, MessageVersion, SavedMessage, Session, User, now
 
 log = logging.getLogger(__name__)
 _last_alert: dict[str, float] = {}
@@ -138,6 +138,9 @@ async def _purge_older_than(cutoff: datetime, premium: bool) -> int:
 
 
 async def retention_step() -> None:
+    async with Session() as s:  # журнал ответов ИИ нужен только для часовых и суточных лимитов
+        await s.execute(delete(AiLog).where(AiLog.created_at < now() - timedelta(days=3)))
+        await s.commit()
     deleted = 0
     if RETENTION_DAYS_FREE > 0:
         deleted += await _purge_older_than(now() - timedelta(days=RETENTION_DAYS_FREE), premium=False)

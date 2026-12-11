@@ -14,11 +14,12 @@ from sqlalchemy import delete, select
 
 from .. import keyboards as k
 from .. import secure
-from ..config import (BANNER, PAY_BANNER, PRICES_RUB, PRICES_USD, PRIVACY_URL, RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM,
+from ..config import (AI_BUSY_MINUTES, AI_ENABLED, BANNER, PAY_BANNER, PRICES_RUB, PRICES_USD, PRIVACY_URL, RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM,
                       SUPPORT_CONTACT, SUPPORT_URL, TERMS_URL, TZ)
 from ..maintenance import purge_cached, supervised
-from ..db import (PLANS, AutoReplyLog, Bookmark, BusinessChat, MessageVersion, Payment, SavedMessage, Session, User,
+from ..db import (PLANS, AiLog, AutoReplyLog, Bookmark, BusinessChat, MessageVersion, MutedChat, Payment, SavedMessage, Session, User,
                   now, touch_user)
+from .. import ai as ai_mod
 from ..emoji import te
 from ..helpers import (achievements, achievements_text, bot_commands_text, chat_commands_text, commands_menu_text,
                        my_stats_text, tariffs_text, year_summary)
@@ -161,6 +162,7 @@ async def dot_commands_in_bot(m: Message):
 
 class AutoForm(StatesGroup):
     text = State()
+    ai_prompt = State()
 
 
 def autoreply_screen(u: User):
@@ -171,15 +173,31 @@ def autoreply_screen(u: User):
     text = (
         f"{te('AUTOREPLY', '💬')} <b>Автоответчик {state}</b>\n\n"
         "Бот ответит от вашего имени, когда вам напишут, не чаще раза в 12 часов на чат.\n\n"
-        f"<b>Текст ответа:</b>\n<blockquote>{html.escape(u.autoreply_text or DEFAULT_AUTOREPLY)}</blockquote>{warn}"
+        f"<b>Текст ответа:</b>\n<blockquote>{html.escape(u.autoreply_text or DEFAULT_AUTOREPLY)}</blockquote>"
     )
-    kb = k.kb([
+    rows = [
         [k.btn("Выключить" if u.autoreply_on else "Включить", cb="ar:toggle",
                style="danger" if u.autoreply_on else "success", icon="ON" if u.autoreply_on else "OFF")],
         [k.btn("Изменить текст", cb="ar:edit", icon="AUTOREPLY")],
-        [back_btn()],
-    ])
-    return text, kb
+    ]
+    if AI_ENABLED:
+        ai_state = "включён" if u.ai_on else "выключен"
+        text += (
+            f"\n\n{te('AI', '🤖')} <b>ИИ-ответы {ai_state}</b>\n"
+            "Вместо одного готового текста бот ведёт разговор сам, на основе последних сообщений и вашей инструкции. "
+            f"Он отвечает с пометкой «ИИ», не вмешивается, если вы писали в чат за последние {AI_BUSY_MINUTES} минут, "
+            "и молчит в чатах, где собеседник заглушён (<code>.мут</code>). Для ответа последние сообщения переписки "
+            "отправляются в Anthropic (Claude API)."
+        )
+        if u.ai_on:
+            text += f"\n<b>Инструкция:</b>\n<blockquote>{html.escape(u.ai_prompt or ai_mod.DEFAULT_PROMPT)}</blockquote>"
+        rows += [
+            [k.btn("Выключить ИИ" if u.ai_on else "Включить ИИ", cb="ar:ai",
+                   style="danger" if u.ai_on else "success", icon="ON" if u.ai_on else "OFF")],
+            [k.btn("Инструкция для ИИ", cb="ar:aiedit", icon="AI")],
+        ]
+    rows.append([back_btn()])
+    return text + warn, k.kb(rows)
 
 
 @router.callback_query(F.data == "menu:autoreply")
@@ -236,6 +254,49 @@ async def autoreply_save(m: Message, state: FSMContext):
     await send_photo(m.bot, m.chat.id, BANNER, scr, kb)
 
 
+@router.callback_query(F.data == "ar:ai")
+async def ai_toggle(c: CallbackQuery):
+    if not AI_ENABLED:
+        return await c.answer("ИИ-ответы сейчас недоступны", show_alert=True)
+    async with Session() as s:
+        u = await touch_user(s, c.from_user)
+        if not u.is_premium and not u.ai_on:
+            await s.commit()
+            return await c.answer("ИИ-ответы доступны с Premium", show_alert=True)
+        u.ai_on = not u.ai_on
+        if u.ai_on and not u.ai_prompt:
+            u.ai_prompt = ai_mod.DEFAULT_PROMPT
+        await s.commit()
+    text, kb = autoreply_screen(u)
+    await show(c, BANNER, text, kb)
+    await c.answer("ИИ включён" if u.ai_on else "ИИ выключен")
+
+
+@router.callback_query(F.data == "ar:aiedit")
+async def ai_edit(c: CallbackQuery, state: FSMContext):
+    await state.set_state(AutoForm.ai_prompt)
+    await show(c, BANNER,
+               f"Опишите, как ИИ должен отвечать (до {ai_mod.MAX_PROMPT} символов). Например: «Я в отпуске до 20-го, "
+               "по срочным вопросам пишите в почту. Отвечай дружелюбно и коротко».\n\n"
+               "ИИ ничего не обещает за вас и всегда отвечает с пометкой «ИИ».",
+               k.kb([[k.btn("Отмена", cb="ar:cancel", style="danger", icon="BACK")]]))
+    await c.answer()
+
+
+@router.message(AutoForm.ai_prompt, F.text, ~F.text.startswith("/"))
+async def ai_prompt_save(m: Message, state: FSMContext):
+    text = m.text.strip()
+    if len(text) > ai_mod.MAX_PROMPT:
+        return await m.answer(f"Слишком длинно: до {ai_mod.MAX_PROMPT} символов. Пришлите покороче.")
+    async with Session() as s:
+        u = await touch_user(s, m.from_user)
+        u.ai_prompt = text
+        await s.commit()
+    await state.clear()
+    scr, kb = autoreply_screen(u)
+    await send_photo(m.bot, m.chat.id, BANNER, scr, kb)
+
+
 # ───────────────────────── Приватность и данные ─────────────────────────
 
 def _retention_text() -> str:
@@ -263,7 +324,9 @@ async def privacy(m: Message):
         "<b>Зачем:</b> показать вам удалённые и изменённые сообщения и список «Мои чаты».\n"
         f"<b>Кто видит:</b> вы через бота и мини-апп. Техническая сторона базы доступна владельцу бота. {enc}"
         f"{_retention_text()}\n"
-        "Чаты, которые вы не подключали, бот не читает.\n\n"
+        + ("<b>ИИ-ответы:</b> если вы их включили, последние сообщения нужной переписки отправляются в Anthropic "
+           "(Claude API) только для составления ответа. Выключить можно в разделе «Автоответчик».\n" if AI_ENABLED else "")
+        + "Чаты, которые вы не подключали, бот не читает.\n\n"
         "Выгрузить свои данные: /export\n"
         "Удалить всё сохранённое: /delete_my_data",
         reply_markup=k.kb([[k.btn("Политика конфиденциальности", url=PRIVACY_URL, icon="SHIELD")]]) if PRIVACY_URL else None,
@@ -320,6 +383,8 @@ async def delete_confirm(c: CallbackQuery):
         res = await s.execute(delete(SavedMessage).where(SavedMessage.owner_id == uid))
         await s.execute(delete(BusinessChat).where(BusinessChat.owner_id == uid))
         await s.execute(delete(AutoReplyLog).where(AutoReplyLog.owner_id == uid))
+        await s.execute(delete(MutedChat).where(MutedChat.owner_id == uid))
+        await s.execute(delete(AiLog).where(AiLog.owner_id == uid))
         await s.commit()
     purge_cached(my_ids)  # скачанные для мини-аппа файлы тоже удаляем
     await c.message.edit_text(f"Готово. Удалено сообщений: {res.rowcount}.")

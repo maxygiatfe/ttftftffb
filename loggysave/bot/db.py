@@ -63,6 +63,8 @@ class User(Base):
     trial_used: Mapped[bool] = mapped_column(Boolean, default=False)
     referred_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)  # кто пригласил
     ref_rewarded: Mapped[bool] = mapped_column(Boolean, default=False)  # пригласивший уже получил бонус за этого человека
+    ai_on: Mapped[bool] = mapped_column(Boolean, default=False)         # ИИ-автоответчик
+    ai_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)  # инструкция для ИИ от владельца
 
     @property
     def is_premium(self) -> bool:
@@ -147,6 +149,29 @@ class AutoReplyLog(Base):
     owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     sent_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class MutedChat(Base):
+    """Заглушённые собеседники (.мут): их новые сообщения удаляются, бот в этом чате молчит. Копии сообщений сохраняются."""
+
+    __tablename__ = "muted_chats"
+
+    owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    chat_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class AiLog(Base):
+    """Ответы ИИ: для лимитов и чтобы не принять собственный ответ бота за сообщение владельца."""
+
+    __tablename__ = "ai_log"
+    __table_args__ = (Index("ix_ai_owner_chat_time", "owner_id", "chat_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger)
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    message_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
 
 class Promo(Base):
