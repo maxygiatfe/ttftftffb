@@ -1,7 +1,23 @@
 """Чистые функции без базы и Telegram: удобно проверять отдельно."""
+import html
 from datetime import date
 
+from .config import CRYPTO_TOKEN, ROLLYPAY_ENABLED, ROLLYPAY_METHODS
 from .emoji import te
+
+
+_METHOD_LABEL = {"sbp": "СБП", "card": "банковские карты", "crypto": "криптовалюта"}
+
+
+def pay_methods_text() -> str:
+    """Какие способы оплаты реально включены (зависит от переменных окружения)."""
+    parts = []
+    if ROLLYPAY_ENABLED:
+        parts += [_METHOD_LABEL[m] for m in ROLLYPAY_METHODS]
+    parts.append("Telegram Stars")
+    if CRYPTO_TOKEN and "криптовалюта" not in parts:
+        parts.append("криптовалюта")
+    return ", ".join(parts)
 
 
 def plural(n: int, one: str, few: str, many: str) -> str:
@@ -53,11 +69,33 @@ def achievements_text(items) -> str:
     lines = []
     for name, hint, cur, goal in items:
         if cur >= goal:
-            lines.append(f"✅ <b>{name}</b>")
+            lines.append(f"{te('OK', '✅')} <b>{name}</b>")
         else:
             prog = f" ({cur}/{goal})" if goal > 1 else ""
-            lines.append(f"🔒 {name}: {hint}{prog}")
+            lines.append(f"{te('LOCK', '🔒')} {name}: {hint}{prog}")
     return f"{te('ACHIEVEMENTS', '🏆')} <b>Достижения: {done}/{len(items)}</b>\n\n<blockquote>" + "\n".join(lines) + "</blockquote>"
+
+
+def premium_text(rows: list[dict], pct: int = 0, code: str | None = None) -> str:
+    """Экран Premium: что входит и цены сразу, в рублях и звёздах (rows из pricing.price_rows)."""
+    lines = []
+    for r in rows:
+        rub = f"<b>{r['rub']} ₽</b>" if not pct else f"<s>{r['rub_base']}</s> <b>{r['rub']} ₽</b>"
+        line = f"<b>{r['title']}</b>  {rub} · {r['stars']} {te('STARS', '⭐')}"
+        if r["days"] and r["days"] >= 300:
+            line += f" · ≈{round(r['rub'] / (r['days'] / 30))} ₽/мес"
+        lines.append(line)
+    head = "Тарифы" + (f" · скидка {pct}% по промокоду {html.escape(code or '')}" if pct else "")
+    return (
+        f"{te('PREMIUM', '🙂')} <b>LoggySave Premium</b>\n\n"
+        f"<blockquote>— {te('AUTOREPLY', '💬')} Сохранение чатов и мини-апп «Мои чаты»\n"
+        f"— {te('NOTIFY', '🔔')} Удалённые и изменённые сообщения, история правок\n"
+        f"— {te('AUTOREPLY', '💬')} Автоответчик от вашего имени\n"
+        f"— {te('PIN', '📌')} «Мои важные» и команды прямо в чатах</blockquote>\n\n"
+        f"<b>{head}</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>\n\n"
+        f"{te('CARD', '💳')} Оплата: {pay_methods_text()}\n"
+        "<i>Скоро: ИИ-автоответчик и Telegram-статус, в покупку пока не входят.</i>"
+    )
 
 
 def tariffs_text(plans: dict, usd: dict, rub: dict) -> str:
@@ -72,7 +110,7 @@ def tariffs_text(plans: dict, usd: dict, rub: dict) -> str:
     return (
         f"{te('PREMIUM', '🙂')} <b>Тарифы LoggySave Premium</b>\n\n"
         "<blockquote>" + "\n\n".join(blocks) + "</blockquote>\n\n"
-        f"{te('STARS', '⭐')} Telegram Stars и криптовалюта (CryptoBot). СБП и карты подключаются.\n"
+        f"{te('STARS', '⭐')} Оплата: {pay_methods_text()}.\n"
         "Вопросы по оплате: /paysupport"
     )
 

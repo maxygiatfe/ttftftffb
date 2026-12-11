@@ -78,7 +78,8 @@ COMMANDS = (
     "/ban, /unban &lt;id|@username&gt;\n"
     "/promo_add &lt;код&gt; &lt;процент&gt; [лимит], /promo_del &lt;код&gt;, /promos\n"
     "/refund &lt;номер платежа&gt; — вернуть звёзды\n"
-    "/broadcast &lt;текст&gt; — быстрая рассылка всем"
+    "/broadcast &lt;текст&gt; — быстрая рассылка всем\n"
+    "/emojiid — узнать ID премиум-эмодзи"
 )
 
 
@@ -96,7 +97,7 @@ def card(u: User) -> str:
     return (
         f"<b>{esc(u.first_name) or 'Без имени'}</b> {uname}\nID <code>{u.id}</code>\n"
         f"{u.premium_label}\nПодключён: {'да' if u.connected else 'нет'}"
-        + ("\n🚫 Заблокирован" if u.banned else "")
+        + (f"\n{te('NOADS', '🚫')} Заблокирован" if u.banned else "")
     )
 
 
@@ -113,6 +114,28 @@ async def edit(c: CallbackQuery, text: str, markup=None):
     except TelegramBadRequest as e:
         if "not modified" not in str(e):
             raise
+
+
+@router.message(Command("emojiid"))
+async def emoji_ids(m: Message):
+    """ID премиум-эмодзи: пришлите /emojiid и сразу эмодзи, либо ответьте командой на сообщение с ними."""
+    found = []
+    for msg in (m, m.reply_to_message):
+        if msg is None:
+            continue
+        text = msg.text or msg.caption or ""
+        for e in (msg.entities or msg.caption_entities or []):
+            if e.type == "custom_emoji" and e.custom_emoji_id:
+                found.append((e.custom_emoji_id, e.extract_from(text)))
+    if not found:
+        return await m.answer("Не нашёл премиум-эмодзи. Отправьте <code>/emojiid</code> и сразу после него нужные эмодзи, "
+                              "или ответьте этой командой на сообщение, где они есть.")
+    seen, lines = set(), []
+    for eid, ch in found:
+        if eid not in seen:
+            seen.add(eid)
+            lines.append(f'<tg-emoji emoji-id="{eid}">{html.escape(ch)}</tg-emoji> <code>{eid}</code>')
+    await m.answer("ID премиум-эмодзи:\n\n" + "\n".join(lines[:40]))
 
 
 @router.message(Command("admin"))
@@ -163,7 +186,7 @@ async def stats_text() -> str:
 
     def money(rev):
         st, cr = rev.get("stars", (0, 0)), rev.get("crypto", (0, 0))
-        return f"{int(st[1])} ⭐ ({st[0]} шт.) · ${cr[1]:.2f} ({cr[0]} шт.)"
+        return f"{int(st[1])} {te('STARS', '⭐')} ({st[0]} шт.) · ${cr[1]:.2f} ({cr[0]} шт.)"
 
     conv = f"{premium / total * 100:.1f}%" if total else "—"
     return (
@@ -193,7 +216,7 @@ async def system(c: CallbackQuery):
     db = engine.dialect.name
     up = now() - STARTED
     ok = lambda v: "да" if v else "нет"  # noqa: E731
-    warn = "\n⚠️ SQLite: база пропадёт при деплое. Подключите PostgreSQL." if db == "sqlite" else ""
+    warn = f"\n{te('WARN', '⚠️')} SQLite: база пропадёт при деплое. Подключите PostgreSQL." if db == "sqlite" else ""
     text = (
         f"{te('TOOLS', '🛠')} <b>Система</b>\n\n"
         f"Бот: @{esc(BOT_USERNAME)}\nАптайм: {up.days} д {up.seconds // 3600} ч {up.seconds % 3600 // 60} мин\n"
@@ -598,7 +621,9 @@ PAY_STATUS = {"pending": "ожидает", "paid": "оплачен", "expired": 
 
 
 def pay_amount(p: Payment) -> str:
-    return f"{int(p.amount)} ⭐" if p.method == "stars" else f"${p.amount:.2f}"
+    if p.method == "stars":
+        return f"{int(p.amount)} {te('STARS', '⭐')}"
+    return f"{p.amount:.0f} ₽" if p.currency == "RUB" else f"${p.amount:.2f}"
 
 
 def plan_title(code: str) -> str:
@@ -680,7 +705,7 @@ async def do_refund(bot: Bot, pid: int) -> tuple[bool, str]:
 async def refund_do(c: CallbackQuery, bot: Bot):
     pid = int(c.data.split(":")[2])
     ok, msg = await do_refund(bot, pid)
-    await edit(c, f"{te('OK', '✅') if ok else '⚠️'} {msg}", kb([[btn("К платежам", cb="adm:pay:0", style="danger", icon="BACK")]]))
+    await edit(c, f"{te('OK', '✅') if ok else te('WARN', '⚠️')} {msg}", kb([[btn("К платежам", cb="adm:pay:0", style="danger", icon="BACK")]]))
     await c.answer()
 
 
@@ -690,7 +715,7 @@ async def refund_cmd(m: Message, command: CommandObject, bot: Bot):
     if not arg.isdigit():
         return await m.answer("Формат: /refund &lt;номер платежа&gt;. Только оплата звёздами. Оплаченный этим платежом срок Premium будет снят.")
     ok, msg = await do_refund(bot, int(arg))
-    await m.answer(f"{te('OK', '✅') if ok else '⚠️'} {msg}")
+    await m.answer(f"{te('OK', '✅') if ok else te('WARN', '⚠️')} {msg}")
 
 
 # ───────────── рассылка ─────────────

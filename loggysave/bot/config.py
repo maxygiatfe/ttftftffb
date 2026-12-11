@@ -21,6 +21,7 @@ DATABASE_URL = _db
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 BANNER = "banner.png"   # баннер со скидкой: виден почти везде
+PAY_BANNER = "pay.jpg"   # баннер экранов оплаты
 GUIDE = "guide.png"     # инструкция подключения (4 шага)
 
 # ---- оплата ----
@@ -73,3 +74,6 @@ ROLLYPAY_BASE_URL = os.getenv("ROLLYPAY_BASE_URL", "https://rollypay.io/api/v1")
 ROLLYPAY_TERMINAL_ID = os.getenv("ROLLYPAY_TERMINAL_ID", "").strip()         # необязательно: с API-ключом касса подставляется сама
 ROLLYPAY_TEST = os.getenv("ROLLYPAY_TEST", "") == "1"                        # 1 = песочница: платежи без реальных денег
 ROLLYPAY_ENABLED = bool(ROLLYPAY_API_KEY)
+# Какие способы RollyPay показывать кнопками: sbp, card, crypto. По умолчанию только СБП:
+# карты и крипта должны быть подключены к кассе. Если подключите, добавьте, например, ROLLYPAY_METHODS=sbp,card
+ROLLYPAY_METHODS = [m for m in (x.strip() for x in os.getenv("ROLLYPAY_METHODS", "sbp").split(",")) if m in ("sbp", "card", "crypto")] or ["sbp"]

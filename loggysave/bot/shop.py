@@ -9,10 +9,11 @@ from aiogram import Bot
 from sqlalchemy import func, or_, select, update
 
 from . import crypto, keyboards as k, rollypay
-from .config import ADMIN_IDS, BOT_USERNAME, PRICES_RUB, PRICES_USD, REF_BONUS_DAYS, ROLLYPAY_TEST, TRIAL_DAYS
+from .config import ADMIN_IDS, BOT_USERNAME, REF_BONUS_DAYS, ROLLYPAY_TEST, TRIAL_DAYS
 from .db import PLANS, Payment, Promo, Session, User, UserPromo, grant_days, grant_premium, now, revoke_plan
 from .emoji import te
 from .maintenance import alert_admins, supervised
+from .pricing import rub_price, stars_price, usd_price  # noqa: F401 (используются снаружи через shop)
 
 CRYPTO_LOOKBACK = timedelta(days=7)  # счёт живёт час, но бот мог лежать: сверяем неделю, чтобы не потерять оплату
 
@@ -24,18 +25,6 @@ _LOOKALIKE = str.maketrans("ABEKMHOPCTX", "АВЕКМНОРСТХ")
 
 def norm_code(code: str) -> str:
     return code.strip().upper().translate(_LOOKALIKE)
-
-
-def stars_price(plan: str, pct: int = 0) -> int:
-    return max(1, round(PLANS[plan][2] * (100 - pct) / 100))
-
-
-def usd_price(plan: str, pct: int = 0) -> float:
-    return max(0.1, round(PRICES_USD[plan] * (100 - pct) / 100, 2))
-
-
-def rub_price(plan: str, pct: int = 0) -> int:
-    return max(1, round(PRICES_RUB[plan] * (100 - pct) / 100))
 
 
 async def seed_promos() -> None:
@@ -166,7 +155,7 @@ async def activate(bot: Bot, payment_id: int) -> bool:
         try:
             await bot.send_message(
                 inviter.id,
-                f"🎁 <b>Ваш приглашённый оформил Premium</b>\n\nВам начислено {REF_BONUS_DAYS} дн. Premium. {inviter.premium_label}.",
+                f"{te('GIFT', '🎁')} <b>Ваш приглашённый оформил Premium</b>\n\nВам начислено {REF_BONUS_DAYS} дн. Premium. {inviter.premium_label}.",
             )
         except Exception:
             pass
@@ -279,7 +268,7 @@ async def _notify_underpaid(bot: Bot, p: Payment, ev: dict) -> None:
     try:
         await bot.send_message(
             p.user_id,
-            "⚠️ Пришла только часть суммы.\n"
+            f"{te('WARN', '⚠️')} Пришла только часть суммы.\n"
             f"Осталось доплатить: {cp.get('crypto_remaining', '?')} {cp.get('crypto_currency', '')}"
             f" (≈ {cp.get('remaining', '?')} ₽) до {cp.get('top_up_until', 'конца срока')}.\n"
             "Доплачивать нужно на тот же адрес. Premium включится после полной оплаты.",

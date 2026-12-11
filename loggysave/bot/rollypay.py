@@ -29,7 +29,7 @@ async def _call(method: str, path: str, body: dict | None = None) -> dict:
 
 
 async def create_payment(amount_rub: int | float, order_id: str, description: str, redirect_url: str = "",
-                         metadata: dict | None = None) -> dict:
+                         metadata: dict | None = None, method: str | None = None) -> dict:
     """-> {"payment_id", "pay_url", "expires_at", ...}"""
     body: dict = {
         "amount": f"{float(amount_rub):.2f}",
@@ -37,6 +37,8 @@ async def create_payment(amount_rub: int | float, order_id: str, description: st
         "order_id": order_id,
         "description": description[:200],
     }
+    if method:  # sbp | card | crypto: сразу открывает нужный способ, иначе плательщик выбирает на странице оплаты
+        body["payment_method"] = method
     if ROLLYPAY_TERMINAL_ID:
         body["terminal_id"] = ROLLYPAY_TERMINAL_ID
     if redirect_url:

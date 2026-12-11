@@ -14,7 +14,7 @@ from sqlalchemy import delete, select
 
 from .. import keyboards as k
 from .. import secure
-from ..config import (BANNER, PRICES_RUB, PRICES_USD, PRIVACY_URL, RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM,
+from ..config import (BANNER, PAY_BANNER, PRICES_RUB, PRICES_USD, PRIVACY_URL, RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM,
                       SUPPORT_CONTACT, SUPPORT_URL, TERMS_URL, TZ)
 from ..maintenance import purge_cached, supervised
 from ..db import (PLANS, AutoReplyLog, Bookmark, BusinessChat, MessageVersion, Payment, SavedMessage, Session, User,
@@ -167,7 +167,7 @@ def autoreply_screen(u: User):
     state = "включён" if u.autoreply_on else "выключен"
     warn = ""
     if u.connected and u.rights and not u.rights.get("can_reply"):
-        warn = "\n\n⚠️ Боту не выдано право «отвечать»: включите его в «Автоматизация чатов»."
+        warn = f"\n\n{te('WARN', '⚠️')} Боту не выдано право «отвечать»: включите его в «Автоматизация чатов»."
     text = (
         f"{te('AUTOREPLY', '💬')} <b>Автоответчик {state}</b>\n\n"
         "Бот ответит от вашего имени, когда вам напишут, не чаще раза в 12 часов на чат.\n\n"
@@ -288,7 +288,7 @@ async def tariffs_cmd(m: Message):
 @router.callback_query(F.data.startswith("tariffs:"))
 async def tariffs_cb(c: CallbackQuery):
     origin = c.data.split(":")[1]
-    await show(c, BANNER, tariffs_screen(), k.kb([*k.docs_rows(), *([[k.btn("Поддержка", url=SUPPORT_URL)]] if SUPPORT_URL else []), [back_btn(f"premium:{origin}")]]))
+    await show(c, PAY_BANNER, tariffs_screen(), k.kb([*k.docs_rows(), *([[k.btn("Поддержка", url=SUPPORT_URL)]] if SUPPORT_URL else []), [back_btn(f"premium:{origin}")]]))
     await c.answer()
 
 

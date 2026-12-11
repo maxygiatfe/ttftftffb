@@ -1,16 +1,19 @@
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from .config import PRIVACY_URL, TERMS_URL, WEBAPP_URL
-from .db import PLANS
 from .emoji import E
+from .pricing import price_rows
 
 
-def btn(text, *, cb=None, style=None, url=None, web_app=None, icon=None) -> InlineKeyboardButton:
+def btn(text, *, cb=None, style=None, url=None, web_app=None, icon=None, fallback=None) -> InlineKeyboardButton:
     """style: 'primary' | 'success' | 'danger' (цветные кнопки Bot API).
-    icon: имя премиум-эмодзи из emoji.E (показывается перед текстом кнопки)."""
+    icon: имя премиум-эмодзи из emoji.E (показывается перед текстом кнопки).
+    fallback: обычный эмодзи в тексте, пока для icon не задан ID."""
     extra = {"style": style} if style else {}
-    if icon:
+    if icon and E.get(icon):
         extra["icon_custom_emoji_id"] = E[icon]
+    elif fallback:
+        text = f"{fallback} {text}"
     return InlineKeyboardButton(text=text, callback_data=cb, url=url, web_app=web_app, **extra)
 
 
@@ -87,14 +90,14 @@ def back_menu_kb():
 
 
 def premium_kb(origin: str, pct: int = 0, trial_days: int = 0):
+    """Тарифы кнопками: цена в рублях и звёздах прямо на кнопке."""
     rows = []
     if trial_days:
         rows.append([btn(f"Попробовать бесплатно: {trial_days} дн.", cb="trial:start", style="success", icon="PREMIUM")])
-    for code, (title, _days, stars) in PLANS.items():
-        price = max(1, round(stars * (100 - pct) / 100))
-        label = f"{title} — {price}" + (f" (−{pct}%)" if pct else "")
-        rows.append([btn(label, cb=f"buy:{code}", style="primary", icon="STARS")])
-    rows.append([btn("Промокод", cb="promo", icon="PROMO"), btn("Тарифы", cb=f"tariffs:{origin}", icon="STARS")])
+    for r in price_rows(pct):
+        label = f"{r['title']} · {r['rub']} ₽ · {r['stars']} ⭐" + (f" (−{pct}%)" if pct else "")
+        rows.append([btn(label, cb=f"buy:{r['code']}", style="primary", icon="CARD", fallback="💳")])
+    rows.append([btn("Промокод", cb="promo", icon="PROMO")])
     rows.extend(docs_rows())
     back = "start:back" if origin == "start" else "menu:main"
     rows.append([btn("Назад", cb=back, style="danger", icon="BACK")])

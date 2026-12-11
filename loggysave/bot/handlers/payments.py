@@ -8,7 +8,8 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 
 from .. import crypto, keyboards as k, rollypay
-from ..config import BANNER, BOT_USERNAME, CRYPTO_TOKEN, ROLLYPAY_ENABLED
+from ..config import BOT_USERNAME, CRYPTO_TOKEN, PAY_BANNER, ROLLYPAY_ENABLED, ROLLYPAY_METHODS
+from ..emoji import te
 from ..db import PLANS, Payment, Session, UserPromo
 from ..media import show
 from ..maintenance import alert_admins
@@ -23,30 +24,44 @@ class PromoForm(StatesGroup):
     code = State()
 
 
-def method_kb(plan: str):
-    rows = [[k.btn("Telegram Stars", cb=f"pay:stars:{plan}", style="primary", icon="STARS")]]
+_METHOD_BTN = {"sbp": "СБП", "card": "Банковская карта", "crypto": "Криптовалюта"}
+
+
+def method_kb(plan: str, pct: int = 0):
+    """Способы оплаты: цена на каждой кнопке, СБП первой."""
+    rows = []
     if ROLLYPAY_ENABLED:
-        rows.append([k.btn("💳 Рубли: СБП, карта, крипта", cb=f"pay:rolly:{plan}", style="primary")])
+        for m in ROLLYPAY_METHODS:
+            if m == "crypto" and CRYPTO_TOKEN:
+                continue  # крипта уже есть через CryptoBot
+            rows.append([k.btn(f"{_METHOD_BTN[m]} · {rub_price(plan, pct)} ₽", cb=f"pay:rolly:{plan}:{m}",
+                               style="primary", icon="CARD", fallback="💳")])
+    rows.append([k.btn(f"Telegram Stars · {stars_price(plan, pct)} ⭐", cb=f"pay:stars:{plan}", style="primary", icon="STARS")])
     if CRYPTO_TOKEN:
-        rows.append([k.btn("💎 Криптовалюта (CryptoBot)", cb=f"pay:crypto:{plan}", style="primary")])
+        rows.append([k.btn(f"Криптовалюта · ${usd_price(plan, pct):.2f}", cb=f"pay:crypto:{plan}", style="primary",
+                           icon="CRYPTO", fallback="💎")])
     rows.append([k.btn("Назад", cb="premium:menu", style="danger", icon="BACK")])
     return k.kb(rows)
 
 
 def plan_text(plan: str, pct: int, code: str | None) -> str:
-    title, _days, base_stars = PLANS[plan]
-    stars = stars_price(plan, pct)
-    lines = [f"<b>Тариф: {title}</b>\n"]
-    if pct:
-        lines.append(f"⭐ <s>{base_stars}</s> → <b>{stars}</b> (−{pct}%, промокод {html.escape(code)})")
-    else:
-        lines.append(f"⭐ <b>{stars}</b> звёзд")
+    title, days, base_stars = PLANS[plan]
+    period = f" · {days} дн." if days else " · навсегда"
+    stars, rub = stars_price(plan, pct), rub_price(plan, pct)
+
+    def money(now, base, unit):
+        return f"<s>{base}</s> <b>{now}</b> {unit}" if pct else f"<b>{now}</b> {unit}"
+
+    lines = []
     if ROLLYPAY_ENABLED:
-        lines.append(f"💳 Рублями: <b>{rub_price(plan, pct)} ₽</b>")
+        lines.append(f"{te('CARD', '💳')} СБП: {money(rub, rub_price(plan), '₽')}")
+    lines.append(f"{te('STARS', '⭐')} Telegram Stars: {money(stars, base_stars, '⭐')}")
     if CRYPTO_TOKEN:
-        lines.append(f"💎 В крипте: <b>${usd_price(plan, pct):.2f}</b>")
-    lines.append("\nВыберите способ оплаты:")
-    return "\n".join(lines)
+        usd, usd_base = f"${usd_price(plan, pct):.2f}", f"${usd_price(plan):.2f}"
+        lines.append(f"{te('CRYPTO', '💎')} Криптовалюта: " + (f"<s>{usd_base}</s> <b>{usd}</b>" if pct else f"<b>{usd}</b>"))
+    promo = f"\n{te('PROMO', '🎟')} Скидка {pct}% по промокоду {html.escape(code or '')}" if pct else ""
+    return (f"{te('PREMIUM', '🙂')} <b>Тариф: {title}</b>{period}{promo}\n\n"
+            "<blockquote>" + "\n".join(lines) + "</blockquote>\n\nВыберите способ оплаты:")
 
 
 async def create_payment(user_id: int, plan: str, method: str):
@@ -80,7 +95,8 @@ async def choose_method(c: CallbackQuery):
         return await c.answer()
     async with Session() as s:
         promo = await active_promo(s, c.from_user.id)
-    await show(c, BANNER, plan_text(plan, promo.percent if promo else 0, promo.code if promo else None), method_kb(plan))
+    pct = promo.percent if promo else 0
+    await show(c, PAY_BANNER, plan_text(plan, pct, promo.code if promo else None), method_kb(plan, pct))
     await c.answer()
 
 
@@ -147,19 +163,25 @@ async def stars_paid(m: Message, bot: Bot):
 # ───────────── RollyPay (рубли) ─────────────
 
 @router.callback_query(F.data.startswith("pay:rolly:"))
-async def pay_rolly(c: CallbackQuery):
-    plan = c.data.split(":")[2]
-    if not ROLLYPAY_ENABLED or plan not in PLANS:
-        return await c.answer("Оплата рублями пока недоступна", show_alert=True)
+async def pay_rolly(c: CallbackQuery, bot: Bot):
+    parts = c.data.split(":")  # pay:rolly:<тариф>[:<способ>]
+    plan = parts[2]
+    method = parts[3] if len(parts) > 3 else ROLLYPAY_METHODS[0]
+    if not ROLLYPAY_ENABLED or plan not in PLANS or method not in ROLLYPAY_METHODS:
+        return await c.answer("Этот способ оплаты пока недоступен", show_alert=True)
     pid, rub = await create_payment(c.from_user.id, plan, "rollypay")
     try:
         res = await rollypay.create_payment(
             rub, make_order_id(pid), f"LoggySave Premium: {PLANS[plan][0]}",
             redirect_url=f"https://t.me/{BOT_USERNAME}", metadata={"payment_id": pid, "user_id": c.from_user.id},
+            method=method,
         )
         pay_url, rp_id = res["pay_url"], res["payment_id"]
-    except Exception:
+    except Exception as e:
         log.exception("RollyPay: не удалось создать платёж")
+        # точная причина (ответ RollyPay) уходит админам в Telegram, ключей в тексте нет
+        await alert_admins(bot, "rp-create", f"⚠️ RollyPay: не удалось создать счёт (пользователь {c.from_user.id}, "
+                           f"{PLANS[plan][0]}, {rub:.0f} ₽, способ {method}).\n{type(e).__name__}: {e}"[:700], cooldown=30)
         async with Session() as s:  # счёт не создан: не оставляем висеть
             p = await s.get(Payment, pid)
             p.status = "expired"
@@ -169,10 +191,13 @@ async def pay_rolly(c: CallbackQuery):
         p = await s.get(Payment, pid)
         p.external_id = rp_id
         await s.commit()
+    how = {"sbp": "Откроется страница с QR-кодом СБП: оплатите из приложения любого банка.",
+           "card": "Откроется страница оплаты банковской картой.",
+           "crypto": "Откроется страница оплаты криптовалютой."}[method]
     await c.message.answer(
-        f"💳 <b>Счёт на {rub:.0f} ₽</b>\nТариф: {PLANS[plan][0]}\n\n"
-        "Оплатите по ссылке (СБП, карта или крипта). Premium включится сам, обычно в течение минуты. "
-        "Счёт действует около 30 минут. Если Premium не появился после оплаты, нажмите «Проверить оплату».",
+        f"{te('CARD', '💳')} <b>Счёт на {rub:.0f} ₽</b>\nТариф: {PLANS[plan][0]}\n\n{how} "
+        "Premium включится сам, обычно в течение минуты. Счёт действует около 30 минут.\n\n"
+        "Если Premium не появился после оплаты, нажмите «Проверить оплату».",
         reply_markup=k.kb([
             [k.btn("Оплатить", url=pay_url, style="success")],
             [k.btn("Проверить оплату", cb=f"chk:{pid}", style="primary")],
@@ -200,7 +225,7 @@ async def pay_crypto(c: CallbackQuery):
         await s.commit()
     url = inv.get("bot_invoice_url") or inv.get("pay_url")
     await c.message.answer(
-        f"💎 <b>Счёт на ${usd:.2f}</b>\nТариф: {PLANS[plan][0]}\n\n"
+        f"{te('CRYPTO', '💎')} <b>Счёт на ${usd:.2f}</b>\nТариф: {PLANS[plan][0]}\n\n"
         "Оплатите в CryptoBot, Premium включится сам в течение минуты. Счёт действует час.",
         reply_markup=k.kb([
             [k.btn("Оплатить", url=url, style="success")],
@@ -265,6 +290,6 @@ async def promo_set(m: Message, state: FSMContext):
         return await m.answer(f"{reason} Проверьте код и попробуйте ещё раз.",
                               reply_markup=k.kb([[k.btn("Назад", cb="premium:menu", style="danger", icon="BACK")]]))
     await m.answer(
-        f"🎟 Промокод <b>{html.escape(promo.code)}</b> применён: скидка {promo.percent}%.",
+        f"{te('PROMO', '🎟')} Промокод <b>{html.escape(promo.code)}</b> применён: скидка {promo.percent}%.",
         reply_markup=k.kb([[k.btn("Выбрать тариф", cb="premium:menu", style="success", icon="PREMIUM")]]),
     )

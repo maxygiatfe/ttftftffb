@@ -32,7 +32,8 @@ python -m bot.main
 1. В кабинете кассы (panel.rollypay.io) возьмите `api_key` и `signing_secret` и добавьте в Railway как
    `ROLLYPAY_API_KEY` и `ROLLYPAY_SIGNING_SECRET`.
 2. В настройках кассы укажите **Callback URL**: `https://<ваш домен>/webhooks/rollypay`.
-3. Для проверки без денег добавьте `ROLLYPAY_TEST=1`, оплатите тестовый счёт, затем уберите переменную.
+3. Кнопки способов задаёт `ROLLYPAY_METHODS` (по умолчанию только `sbp`). Карты и крипту добавляйте, когда они подключены к кассе.
+4. Для проверки без денег добавьте `ROLLYPAY_TEST=1`, оплатите тестовый счёт, затем уберите переменную.
 
 Как это работает: бот создаёт платёж `POST /api/v1/payments` (сумма из `PRICES_RUB`), даёт ссылку `pay_url`.
 Колбэк проверяется по `X-Signature` (HMAC-SHA256 от `timestamp.body`), сумма сверяется со счётом, статус

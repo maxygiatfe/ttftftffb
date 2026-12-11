@@ -7,9 +7,12 @@ from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as k
 from .. import texts
-from ..config import BANNER, GUIDE, REF_BONUS_DAYS, TRIAL_DAYS
+from ..config import BANNER, GUIDE, PAY_BANNER, REF_BONUS_DAYS, TRIAL_DAYS
 from ..db import Session, User, touch_user
+from ..emoji import te
 from ..media import send_photo, show
+from ..helpers import premium_text
+from ..pricing import price_rows
 from ..shop import active_promo, can_trial, ref_link, ref_stats, start_trial
 
 router = Router()
@@ -23,8 +26,9 @@ async def start_premium(m: Message, state: FSMContext):
         u = await touch_user(s, m.from_user)
         promo = await active_promo(s, m.from_user.id)
         await s.commit()
-    await send_photo(m.bot, m.chat.id, BANNER, texts.PREMIUM,
-                     k.premium_kb("menu", promo.percent if promo else 0, TRIAL_DAYS if can_trial(u) else 0))
+    pct = promo.percent if promo else 0
+    await send_photo(m.bot, m.chat.id, PAY_BANNER, premium_text(price_rows(pct), pct, promo.code if promo else None),
+                     k.premium_kb("menu", pct, TRIAL_DAYS if can_trial(u) else 0))
 
 
 def _parse_ref(args: str | None) -> int | None:
@@ -66,7 +70,9 @@ async def premium(c: CallbackQuery):
     async with Session() as s:
         promo = await active_promo(s, c.from_user.id)
         u = await s.get(User, c.from_user.id)
-    await show(c, BANNER, texts.PREMIUM, k.premium_kb(origin, promo.percent if promo else 0, TRIAL_DAYS if can_trial(u) else 0))
+    pct = promo.percent if promo else 0
+    await show(c, PAY_BANNER, premium_text(price_rows(pct), pct, promo.code if promo else None),
+               k.premium_kb(origin, pct, TRIAL_DAYS if can_trial(u) else 0))
     await c.answer()
 
 
@@ -78,7 +84,7 @@ async def trial(c: CallbackQuery):
         await s.commit()
     if u is None:
         return await c.answer("Пробный период уже использован или недоступен", show_alert=True)
-    await show(c, BANNER, f"🎉 <b>Пробный период на {TRIAL_DAYS} дн. включён</b>\n{u.premium_label}\n\n{texts.MAIN}", k.main_kb(u))
+    await show(c, BANNER, f"{te('GIFT', '🎉')} <b>Пробный период на {TRIAL_DAYS} дн. включён</b>\n{u.premium_label}\n\n{texts.MAIN}", k.main_kb(u))
     await c.answer("Premium включён")
 
 
@@ -90,7 +96,7 @@ async def ref_screen(uid: int):
     link = ref_link(uid)
     bonus = (f"Когда приглашённый впервые оплатит Premium, вы получите <b>+{REF_BONUS_DAYS} дн.</b> Premium."
              if REF_BONUS_DAYS > 0 else "Поделитесь ботом с друзьями.")
-    text = (f"🎁 <b>Пригласить друзей</b>\n\n{bonus}\n\nВаша ссылка:\n<code>{link}</code>\n\n"
+    text = (f"{te('GIFT', '🎁')} <b>Пригласить друзей</b>\n\n{bonus}\n\nВаша ссылка:\n<code>{link}</code>\n\n"
             f"Перешли по ссылке: <b>{st['invited']}</b>\nОплатили Premium: <b>{st['paid']}</b>"
             + (f"\nНачислено: <b>{st['bonus_days']} дн.</b>" if REF_BONUS_DAYS > 0 else ""))
     share = "https://t.me/share/url?url=" + quote(link) + "&text=" + quote("Бот, который сохраняет удалённые и изменённые сообщения")

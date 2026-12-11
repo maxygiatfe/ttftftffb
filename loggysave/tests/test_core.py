@@ -224,3 +224,47 @@ def test_rollypay_order_ids_and_prices():
     assert rub_price("month") == 299
     assert rub_price("month", 27) == 218
     assert rub_price("week", 99) >= 1
+
+
+def test_premium_emoji_fallback(monkeypatch):
+    from bot import emoji
+    monkeypatch.setitem(emoji.E, "WARN", "")
+    assert emoji.te("WARN", "⚠️") == "⚠️"                       # ID не задан: обычный эмодзи
+    monkeypatch.setitem(emoji.E, "WARN", "123")
+    assert emoji.te("WARN", "⚠️") == '<tg-emoji emoji-id="123">⚠️</tg-emoji>'
+    assert emoji.te("EDIT", "✏️").startswith("<tg-emoji")        # у «Изменено» ID по умолчанию взят от кнопки «История правок»
+
+
+def test_pay_methods_text():
+    from bot.helpers import pay_methods_text
+    assert pay_methods_text().startswith("Telegram Stars")
+
+
+def _rows(pct=0):
+    plans = {"week": ("Неделя", 7, 50, 100), "month": ("Месяц", 30, 200, 299), "year": ("Год", 365, 450, 599), "forever": ("Навсегда", None, 1000, 1399)}
+    k = (100 - pct) / 100
+    return [{"code": c, "title": t, "days": d, "rub": round(r * k), "rub_base": r, "stars": round(st * k), "stars_base": st}
+            for c, (t, d, st, r) in plans.items()]
+
+
+def test_premium_screen_fits_caption_and_shows_prices():
+    import re
+    from bot.helpers import premium_text
+    for pct, code in ((0, None), (27, "NY2027")):
+        text = premium_text(_rows(pct), pct, code)
+        visible = re.sub(r"<[^>]+>", "", text)
+        assert len(visible) <= 1024, len(visible)               # лимит подписи к фото в Telegram
+        assert "299" in visible and "₽" in visible and "Оплата:" in visible and "Telegram Stars" in visible
+        assert "≈49 ₽/мес" in visible or pct                      # у годового тарифа показана цена в месяц
+    assert "скидка 27%" in premium_text(_rows(27), 27, "NY2027")
+    assert "<s>299</s>" in premium_text(_rows(27), 27, "NY2027")  # старая цена зачёркнута
+
+
+def test_sbp_is_named_in_payment_methods():
+    from bot import helpers
+    helpers.ROLLYPAY_ENABLED, helpers.ROLLYPAY_METHODS = True, ["sbp"]
+    assert helpers.pay_methods_text().startswith("СБП")
+    helpers.ROLLYPAY_METHODS = ["sbp", "card"]
+    assert "банковские карты" in helpers.pay_methods_text()
+    helpers.ROLLYPAY_ENABLED = False
+    assert "СБП" not in helpers.pay_methods_text()

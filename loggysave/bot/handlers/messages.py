@@ -15,6 +15,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from .. import helpers, keyboards as k
 from ..config import TZ
+from ..emoji import te
 from ..db import (AutoReplyLog, BusinessChat, MessageVersion, SavedMessage, Session, User, engine, now,
                   touch_user)
 from ..stats import chat_stats, owner_stats
@@ -342,14 +343,14 @@ async def notify_edited(bot: Bot, owner: User, peer, pk: int, old: str | None, n
     if not owner.is_premium:
         await safe_send(lambda: bot.send_message(
             owner.id,
-            f"✏️ <b>Изменено сообщение</b>\n👤 {who}\n\nЧто было написано раньше, видно с Premium.",
+            f"{te('EDIT', '✏️')} <b>Изменено сообщение</b>\n{te('PROFILE', '👤')} {who}\n\nЧто было написано раньше, видно с Premium.",
             reply_markup=notif_kb(peer, premium=True),
             link_preview_options={"is_disabled": True},
         ))
         return
     await safe_send(lambda: bot.send_message(
         owner.id,
-        f"✏️ <b>Изменено сообщение</b>\n👤 {who}\n\n<b>Было:</b>\n{quote(old)}<b>Стало:</b>\n{quote(new)}",
+        f"{te('EDIT', '✏️')} <b>Изменено сообщение</b>\n{te('PROFILE', '👤')} {who}\n\n<b>Было:</b>\n{quote(old)}<b>Стало:</b>\n{quote(new)}",
         reply_markup=notif_kb(peer, hist_pk=pk, imp_pk=pk),
         link_preview_options={"is_disabled": True},
     ))
@@ -358,7 +359,7 @@ async def notify_edited(bot: Bot, owner: User, peer, pk: int, old: str | None, n
 async def _send_deleted_one(bot: Bot, owner: User, peer, r: SavedMessage, edited: set[int]):
     who = who_html(peer)
     kb = notif_kb(peer, hist_pk=r.id if r.id in edited else None, imp_pk=r.id)
-    head = f"🗑 <b>Удалено сообщение</b>\n👤 {who}"
+    head = f"{te('TRASH', '🗑')} <b>Удалено сообщение</b>\n{te('PROFILE', '👤')} {who}"
 
     def text_msg(extra: str = ""):
         return lambda: bot.send_message(owner.id, f"{head}{extra}\n\n{quote(r.text)}", reply_markup=kb,
@@ -393,7 +394,7 @@ async def notify_deleted(bot: Bot, owner: User, peer, rows: list[SavedMessage], 
     if not owner.is_premium:
         await safe_send(lambda: bot.send_message(
             owner.id,
-            f"🗑 <b>Удалено сообщений: {len(rows)}</b>\n👤 {who}\n\nЧто в них было, видно с Premium.",
+            f"{te('TRASH', '🗑')} <b>Удалено сообщений: {len(rows)}</b>\n{te('PROFILE', '👤')} {who}\n\nЧто в них было, видно с Premium.",
             reply_markup=notif_kb(peer, premium=True),
             link_preview_options={"is_disabled": True},
         ))
@@ -408,7 +409,7 @@ async def notify_deleted(bot: Bot, owner: User, peer, rows: list[SavedMessage], 
         if len(rest) > SUMMARY_LINES:
             lines.append(f"…и ещё {len(rest) - SUMMARY_LINES}")
         await safe_send(lambda: bot.send_message(
-            owner.id, f"🗑 <b>Ещё удалено: {len(rest)}</b>\n👤 {who}\n\n<blockquote>" + "\n".join(lines) + "</blockquote>",
+            owner.id, f"{te('TRASH', '🗑')} <b>Ещё удалено: {len(rest)}</b>\n{te('PROFILE', '👤')} {who}\n\n<blockquote>" + "\n".join(lines) + "</blockquote>",
             reply_markup=notif_kb(peer), link_preview_options={"is_disabled": True},
         ))
 
@@ -434,7 +435,7 @@ async def history(c: CallbackQuery):
     total, hidden = len(entries), 0
     if total > 8:
         hidden, entries = total - 8, entries[-8:]
-    parts = [f"✏️ <b>История правок</b>\n👤 {who_html(peer)}\n"]
+    parts = [f"{te('EDIT', '✏️')} <b>История правок</b>\n{te('PROFILE', '👤')} {who_html(peer)}\n"]
     if hidden:
         parts.append(f"<i>Ранние версии скрыты: {hidden}</i>\n")
     for j, text in enumerate(entries):
