@@ -60,6 +60,9 @@ class User(Base):
     autoreply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     banned: Mapped[bool] = mapped_column(Boolean, default=False)
     expiry_notified: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # о каком сроке уже напомнили
+    trial_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    referred_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)  # кто пригласил
+    ref_rewarded: Mapped[bool] = mapped_column(Boolean, default=False)  # пригласивший уже получил бонус за этого человека
 
     @property
     def is_premium(self) -> bool:
@@ -257,10 +260,13 @@ async def init_db() -> None:
         await conn.run_sync(_ensure_indexes)
 
 
-async def touch_user(s, tg_user) -> User:
+async def touch_user(s, tg_user, ref: int | None = None) -> User:
+    """ref: ID пригласившего (из ссылки t.me/бот?start=ref_ID). Учитывается только при первом знакомстве с пользователем."""
     u = await s.get(User, tg_user.id)
     if u is None:
         u = User(id=tg_user.id)
+        if ref and ref != tg_user.id and await s.get(User, ref) is not None:
+            u.referred_by = ref
         s.add(u)
     u.username = tg_user.username
     u.first_name = tg_user.first_name or ""
@@ -276,13 +282,18 @@ async def find_user(s, query: str) -> User | None:
     return res.scalars().first()
 
 
+def grant_days(u: User, days: int) -> None:
+    """Добавляет дни Premium к текущему сроку (или отсчитывает от сегодня, если срок вышел)."""
+    base = u.premium_until if u.premium_until and u.premium_until > now() else now()
+    u.premium_until = base + timedelta(days=days)
+
+
 def grant_premium(u: User, plan: str) -> None:
     days = PLANS[plan][1]
     if days is None:
         u.premium_forever = True
         return
-    base = u.premium_until if u.premium_until and u.premium_until > now() else now()
-    u.premium_until = base + timedelta(days=days)
+    grant_days(u, days)
 
 
 def revoke_premium(u: User) -> None:

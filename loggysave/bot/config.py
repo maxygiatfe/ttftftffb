@@ -61,3 +61,7 @@ MEDIA_CACHE_TTL_HOURS = int(os.getenv("MEDIA_CACHE_TTL_HOURS", "24"))
 
 # ---- мониторинг (необязательно) ----
 SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
+
+# ---- пробный период и рефералка ----
+TRIAL_DAYS = int(os.getenv("TRIAL_DAYS", "3"))               # 0 = пробный период выключен
+REF_BONUS_DAYS = int(os.getenv("REF_BONUS_DAYS", "7"))       # дней Premium пригласившему, когда приглашённый впервые оплатит; 0 = выключено

@@ -105,6 +105,7 @@ def bot_commands_text() -> str:
         "/tariffs — тарифы\n"
         "/paysupport — поддержка по оплате\n"
         "/privacy и /terms — документы\n"
+        "/ref — пригласить друзей\n"
         "/export — выгрузить мои данные\n"
         "/delete_my_data — удалить мои данные\n\n"
         "<code>.итог</code> — личный итог года\n\n"

@@ -1,14 +1,16 @@
+from urllib.parse import quote
+
 from aiogram import F, Router
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandObject, CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as k
 from .. import texts
-from ..config import BANNER, GUIDE
-from ..db import Session, touch_user
+from ..config import BANNER, GUIDE, REF_BONUS_DAYS, TRIAL_DAYS
+from ..db import Session, User, touch_user
 from ..media import send_photo, show
-from ..shop import active_promo
+from ..shop import active_promo, can_trial, ref_link, ref_stats, start_trial
 
 router = Router()
 
@@ -18,17 +20,25 @@ async def start_premium(m: Message, state: FSMContext):
     """Ссылка из мини-аппа: t.me/<бот>?start=premium"""
     await state.clear()
     async with Session() as s:
-        await touch_user(s, m.from_user)
+        u = await touch_user(s, m.from_user)
         promo = await active_promo(s, m.from_user.id)
         await s.commit()
-    await send_photo(m.bot, m.chat.id, BANNER, texts.PREMIUM, k.premium_kb("menu", promo.percent if promo else 0))
+    await send_photo(m.bot, m.chat.id, BANNER, texts.PREMIUM,
+                     k.premium_kb("menu", promo.percent if promo else 0, TRIAL_DAYS if can_trial(u) else 0))
+
+
+def _parse_ref(args: str | None) -> int | None:
+    if args and args.startswith("ref_") and args[4:].isdigit():
+        return int(args[4:])
+    return None
 
 
 @router.message(CommandStart())
-async def start(m: Message, state: FSMContext):
+async def start(m: Message, state: FSMContext, command: CommandObject | None = None):
     await state.clear()
+    ref = _parse_ref(command.args) if command else None  # ссылка-приглашение t.me/<бот>?start=ref_<id>
     async with Session() as s:
-        u = await touch_user(s, m.from_user)
+        u = await touch_user(s, m.from_user, ref=ref)
         await s.commit()
     if u.connected:
         # бот уже подключён: сразу панель управления
@@ -55,8 +65,53 @@ async def premium(c: CallbackQuery):
     origin = c.data.split(":")[1]
     async with Session() as s:
         promo = await active_promo(s, c.from_user.id)
-    await show(c, BANNER, texts.PREMIUM, k.premium_kb(origin, promo.percent if promo else 0))
+        u = await s.get(User, c.from_user.id)
+    await show(c, BANNER, texts.PREMIUM, k.premium_kb(origin, promo.percent if promo else 0, TRIAL_DAYS if can_trial(u) else 0))
     await c.answer()
+
+
+@router.callback_query(F.data == "trial:start")
+async def trial(c: CallbackQuery):
+    async with Session() as s:
+        await touch_user(s, c.from_user)
+        u = await start_trial(s, c.from_user.id)
+        await s.commit()
+    if u is None:
+        return await c.answer("Пробный период уже использован или недоступен", show_alert=True)
+    await show(c, BANNER, f"🎉 <b>Пробный период на {TRIAL_DAYS} дн. включён</b>\n{u.premium_label}\n\n{texts.MAIN}", k.main_kb(u))
+    await c.answer("Premium включён")
+
+
+# ───────── приглашения ─────────
+
+async def ref_screen(uid: int):
+    async with Session() as s:
+        st = await ref_stats(s, uid)
+    link = ref_link(uid)
+    bonus = (f"Когда приглашённый впервые оплатит Premium, вы получите <b>+{REF_BONUS_DAYS} дн.</b> Premium."
+             if REF_BONUS_DAYS > 0 else "Поделитесь ботом с друзьями.")
+    text = (f"🎁 <b>Пригласить друзей</b>\n\n{bonus}\n\nВаша ссылка:\n<code>{link}</code>\n\n"
+            f"Перешли по ссылке: <b>{st['invited']}</b>\nОплатили Premium: <b>{st['paid']}</b>"
+            + (f"\nНачислено: <b>{st['bonus_days']} дн.</b>" if REF_BONUS_DAYS > 0 else ""))
+    share = "https://t.me/share/url?url=" + quote(link) + "&text=" + quote("Бот, который сохраняет удалённые и изменённые сообщения")
+    return text, k.kb([[k.btn("Поделиться ссылкой", url=share, style="success", icon="PROMO")],
+                       [k.btn("Назад", cb="menu:main", style="danger", icon="BACK")]])
+
+
+@router.callback_query(F.data == "menu:ref")
+async def menu_ref(c: CallbackQuery):
+    text, kb = await ref_screen(c.from_user.id)
+    await show(c, BANNER, text, kb)
+    await c.answer()
+
+
+@router.message(Command("ref"))
+async def cmd_ref(m: Message):
+    async with Session() as s:
+        await touch_user(s, m.from_user)
+        await s.commit()
+    text, kb = await ref_screen(m.from_user.id)
+    await m.answer(text, reply_markup=kb)
 
 
 @router.callback_query(F.data == "menu:main")

@@ -77,6 +77,7 @@ def main_kb(u):
         [btn("Все команды", cb="menu:commands", icon="COMMANDS")],
         [btn("Мои важные", cb="menu:important", icon="IMPORTANT"), btn("Достижения", cb="menu:achievements", icon="ACHIEVEMENTS")],
         [btn("Тот самый Премиум", cb="premium:menu", style="success", icon="PREMIUM")],
+        [btn("Пригласить друзей", cb="menu:ref", icon="PROMO")],
         *([docs_row()] if docs_row() else []),
     ])
 
@@ -85,8 +86,10 @@ def back_menu_kb():
     return kb([[btn("Назад", cb="menu:main", style="danger", icon="BACK")]])
 
 
-def premium_kb(origin: str, pct: int = 0):
+def premium_kb(origin: str, pct: int = 0, trial_days: int = 0):
     rows = []
+    if trial_days:
+        rows.append([btn(f"Попробовать бесплатно: {trial_days} дн.", cb="trial:start", style="success", icon="PREMIUM")])
     for code, (title, _days, stars) in PLANS.items():
         price = max(1, round(stars * (100 - pct) / 100))
         label = f"{title} — {price}" + (f" (−{pct}%)" if pct else "")

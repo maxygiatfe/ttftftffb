@@ -1,7 +1,6 @@
 /* Зимнее оформление: снег на canvas, переключатель снега и обратный отсчёт до Нового года. */
 (() => {
   const cv = document.getElementById("snow");
-  const btn = document.getElementById("snow-btn");
   const pill = document.getElementById("ny");
   const ctx = cv.getContext("2d");
   const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -56,17 +55,13 @@
   }
   function setOn(v, save) {
     enabled = v;
-    btn.classList.toggle("off", !v);
     if (v && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
     if (!v) { cancelAnimationFrame(raf); raf = 0; ctx.clearRect(0, 0, W, H); }
     if (save) { try { localStorage.setItem("snow", v ? "1" : "0"); } catch (e) {} }
   }
 
-  btn.addEventListener("click", () => {
-    setOn(!enabled, true);
-    const tg = window.Telegram && window.Telegram.WebApp;
-    try { tg && tg.HapticFeedback.impactOccurred("light"); } catch (e) {}
-  });
+  // переключатель снега находится в профиле (app.js)
+  window.Snow = { isOn: () => enabled, set: (v) => setOn(v, true) };
   addEventListener("resize", resize);
   document.addEventListener("visibilitychange", () => { last = performance.now(); });
   resize();
@@ -80,6 +75,8 @@
     const days = Math.ceil((new Date(now.getFullYear() + 1, 0, 1) - now) / 864e5);
     return days <= 45 ? `До Нового года: ${days} дн.` : "";
   }
-  pill.textContent = newYearText();
-  setInterval(() => { pill.textContent = newYearText(); }, 36e5);
+  if (pill) {
+    pill.textContent = newYearText();
+    setInterval(() => { pill.textContent = newYearText(); }, 36e5);
+  }
 })();

@@ -11,8 +11,11 @@ from aiogram import Bot
 from aiohttp import web
 from sqlalchemy import func, select
 
-from .config import BOT_TOKEN, BOT_USERNAME, MEDIA_CACHE as CACHE, PORT, WEBAPP_DIR
-from .db import BusinessChat, MessageVersion, SavedMessage, Session, User
+from .config import (BOT_TOKEN, BOT_USERNAME, MEDIA_CACHE as CACHE, PORT, PRIVACY_URL, REF_BONUS_DAYS,
+                     RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM, SUPPORT_URL, TERMS_URL, TRIAL_DAYS, WEBAPP_DIR)
+from .db import Bookmark, BusinessChat, MessageVersion, SavedMessage, Session, User
+from .shop import can_trial, ref_link, ref_stats, start_trial
+from .stats import owner_stats
 
 log = logging.getLogger(__name__)
 EXT = {"photo": ".jpg", "video": ".mp4", "voice": ".ogg", "audio": ".mp3",
@@ -116,15 +119,79 @@ def locked() -> web.Response:
 
 # ───────────── API ─────────────
 
-async def api_me(request: web.Request):
-    async with Session() as s:
-        u = await s.get(User, request["uid"])
-    return web.json_response({
-        "premium": bool(u and u.is_premium),
+async def read_json(request: web.Request) -> dict:
+    try:
+        data = await request.json()
+    except Exception:
+        raise web.HTTPBadRequest(text="bad json")
+    if not isinstance(data, dict):
+        raise web.HTTPBadRequest(text="bad json")
+    return data
+
+
+async def me_payload(s, u: User | None, uid: int) -> dict:
+    premium = bool(u and u.is_premium)
+    data = {
+        "id": uid,
+        "premium": premium,
         "label": u.premium_label if u else "Premium не активен",
+        "until": iso(u.premium_until) if u and u.premium_until else None,
+        "forever": bool(u and u.premium_forever),
         "connected": bool(u and u.connected),
         "bot": BOT_USERNAME,
-    })
+        "name": (u.first_name if u else "") or "",
+        "username": u.username if u else None,
+        "trial": {"available": can_trial(u), "days": TRIAL_DAYS},
+        "settings": {
+            "notify_deleted": bool(u and u.notify_deleted),
+            "notify_edited": bool(u and u.notify_edited),
+            "autoreply_on": bool(u and u.autoreply_on),
+            "autoreply_text": bool(u and u.autoreply_text),
+        },
+        "retention_days": (RETENTION_DAYS_PREMIUM if premium else RETENTION_DAYS_FREE),
+        "links": {"privacy": PRIVACY_URL, "terms": TERMS_URL, "support": SUPPORT_URL},
+        "referral": {"link": ref_link(uid), "bonus_per_invite": REF_BONUS_DAYS, **await ref_stats(s, uid)},
+    }
+    if premium:
+        data["stats"] = await owner_stats(s, uid)
+    return data
+
+
+async def api_me(request: web.Request):
+    uid = request["uid"]
+    async with Session() as s:
+        u = await s.get(User, uid)
+        return web.json_response(await me_payload(s, u, uid))
+
+
+async def api_trial(request: web.Request):
+    uid = request["uid"]
+    async with Session() as s:
+        u = await start_trial(s, uid)
+        if u is None:
+            return web.json_response({"error": "unavailable"}, status=409)
+        await s.commit()
+        return web.json_response(await me_payload(s, u, uid))
+
+
+async def api_settings(request: web.Request):
+    """Переключатели из профиля мини-аппа: уведомления и автоответчик."""
+    body = await read_json(request)
+    uid = request["uid"]
+    async with Session() as s:
+        u = await s.get(User, uid)
+        if u is None or not u.is_premium:
+            return locked()
+        for key in ("notify_deleted", "notify_edited"):
+            if key in body:
+                setattr(u, key, bool(body[key]))
+        if "autoreply_on" in body:
+            want = bool(body["autoreply_on"])
+            if want and not u.autoreply_text:
+                return web.json_response({"error": "no_text"}, status=409)  # текст автоответа задаётся в боте
+            u.autoreply_on = want
+        await s.commit()
+        return web.json_response(await me_payload(s, u, uid))
 
 
 async def owner_stamp(s, uid: int, chat_id: int | None = None) -> str:
@@ -171,41 +238,174 @@ async def api_chats(request: web.Request):
     return web.json_response({"chats": out, "stamp": stamp})
 
 
+PAGE = 50
+
+
 async def api_messages(request: web.Request):
     if not await premium_owner(request):
         return locked()
     uid = request["uid"]
     q = request.query
     chat_id = qint(q, "chat_id")
-    limit = qint(q, "limit", 50, 1, 100)
+    limit = qint(q, "limit", PAGE, 1, 100)
     before = qint(q, "before", 0, 0) or None
+    around = qint(q, "around", 0, 0) or None  # окно вокруг найденного сообщения (переход из поиска)
+    base = (SavedMessage.owner_id == uid, SavedMessage.chat_id == chat_id)
     async with Session() as s:
         stamp = None
-        if before is None:  # отпечаток нужен только для свежей порции, не для подгрузки старых
+        if before is None and around is None:  # отпечаток нужен только для свежей порции
             stamp = await owner_stamp(s, uid, chat_id)
             if q.get("stamp") == stamp:
                 return web.json_response({"same": True, "stamp": stamp})
-        stmt = select(SavedMessage).where(SavedMessage.owner_id == uid, SavedMessage.chat_id == chat_id)
-        if before:
-            stmt = stmt.where(SavedMessage.id < before)
-        rows = (await s.execute(stmt.order_by(SavedMessage.id.desc()).limit(limit))).scalars().all()
-        rows.reverse()
+        if around:
+            older = (await s.execute(select(SavedMessage).where(*base, SavedMessage.id <= around)
+                                     .order_by(SavedMessage.id.desc()).limit(30))).scalars().all()
+            newer = (await s.execute(select(SavedMessage).where(*base, SavedMessage.id > around)
+                                     .order_by(SavedMessage.id).limit(30))).scalars().all()
+            more = len(older) == 30
+            rows = list(reversed(older)) + list(newer)
+        else:
+            stmt = select(SavedMessage).where(*base)
+            if before:
+                stmt = stmt.where(SavedMessage.id < before)
+            rows = (await s.execute(stmt.order_by(SavedMessage.id.desc()).limit(limit))).scalars().all()
+            rows.reverse()
+            more = len(rows) == limit
         ids = [r.id for r in rows]
-        counts = {}
+        counts, starred = {}, set()
         if ids:
             counts = dict((await s.execute(
                 select(MessageVersion.message_pk, func.count())
                 .where(MessageVersion.message_pk.in_(ids)).group_by(MessageVersion.message_pk))).all())
+            starred = set((await s.execute(
+                select(Bookmark.message_pk).where(Bookmark.owner_id == uid, Bookmark.message_pk.in_(ids)))).scalars().all())
     return web.json_response({
-        "more": len(rows) == limit,
+        "more": more,
         "stamp": stamp,
         "messages": [{
             "id": r.id, "out": r.is_outgoing, "type": r.content_type, "text": r.text,
             "media": bool(r.file_id), "url": file_url(r.id, uid) if r.file_id else None,
             "date": iso(r.date), "edited": r.edited_at is not None,
-            "deleted": r.deleted_at is not None, "versions": counts.get(r.id, 0),
+            "deleted": r.deleted_at is not None, "versions": counts.get(r.id, 0), "star": r.id in starred,
         } for r in rows],
     })
+
+
+# ───────────── поиск ─────────────
+
+SEARCH_LIMIT = 40      # сколько результатов отдаём
+SEARCH_SCAN = 5000     # сколько последних сообщений просматриваем (тексты зашифрованы, искать приходится в Python)
+SEARCH_BATCH = 500
+
+
+def make_snippet(text: str, pos: int, n: int) -> tuple[str, int]:
+    """Кусок текста вокруг найденного слова и позиция совпадения внутри куска."""
+    text = text.replace("\n", " ")
+    start = max(0, pos - 40)
+    end = min(len(text), pos + n + 90)
+    cut = ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+    return cut, pos - start + (1 if start else 0)
+
+
+async def api_search(request: web.Request):
+    if not await premium_owner(request):
+        return locked()
+    uid = request["uid"]
+    q = request.query
+    needle = q.get("q", "").strip()[:100].lower()
+    cid = qint(q, "chat_id") if "chat_id" in q else None
+    if len(needle) < 2:
+        return web.json_response({"results": [], "partial": False})
+    results, scanned, last_id, exhausted = [], 0, None, False
+    cols = (SavedMessage.id, SavedMessage.chat_id, SavedMessage.text, SavedMessage.content_type, SavedMessage.date,
+            SavedMessage.is_outgoing, SavedMessage.deleted_at, SavedMessage.edited_at)
+    async with Session() as s:
+        names = {c.chat_id: (c.name, c.username) for c in (await s.execute(
+            select(BusinessChat).where(BusinessChat.owner_id == uid))).scalars().all()}
+        while len(results) < SEARCH_LIMIT and scanned < SEARCH_SCAN:
+            stmt = select(*cols).where(SavedMessage.owner_id == uid, SavedMessage.text.is_not(None))
+            if cid is not None:
+                stmt = stmt.where(SavedMessage.chat_id == cid)
+            if last_id is not None:
+                stmt = stmt.where(SavedMessage.id < last_id)
+            rows = (await s.execute(stmt.order_by(SavedMessage.id.desc()).limit(SEARCH_BATCH))).all()
+            if not rows:
+                exhausted = True
+                break
+            scanned += len(rows)
+            last_id = rows[-1].id
+            for r in rows:
+                t = r.text or ""
+                pos = t.lower().find(needle)
+                if pos < 0:
+                    continue
+                snippet, hl = make_snippet(t, pos, len(needle))
+                name, username = names.get(r.chat_id, ("", None))
+                results.append({
+                    "id": r.id, "chat_id": r.chat_id, "chat_name": name or (f"@{username}" if username else "Без имени"),
+                    "type": r.content_type, "snippet": snippet, "hl": hl, "hl_len": len(needle),
+                    "date": iso(r.date), "out": r.is_outgoing, "deleted": r.deleted_at is not None,
+                    "edited": r.edited_at is not None,
+                })
+                if len(results) >= SEARCH_LIMIT:
+                    break
+            if len(rows) < SEARCH_BATCH:
+                exhausted = True
+                break
+    return web.json_response({"results": results, "partial": not exhausted})  # partial: просмотрена не вся история
+
+
+# ───────────── «Мои важные» ─────────────
+
+MAX_BOOKMARKS = 500
+
+
+async def api_important(request: web.Request):
+    if not await premium_owner(request):
+        return locked()
+    uid = request["uid"]
+    async with Session() as s:
+        rows = (await s.execute(
+            select(Bookmark.id, SavedMessage).join(SavedMessage, SavedMessage.id == Bookmark.message_pk)
+            .where(Bookmark.owner_id == uid).order_by(Bookmark.id.desc()).limit(200))).all()
+        chats = {c.chat_id: (c.name, c.username) for c in (await s.execute(
+            select(BusinessChat).where(BusinessChat.owner_id == uid))).scalars().all()}
+    items = []
+    for bid, m in rows:
+        name, username = chats.get(m.chat_id, ("", None))
+        items.append({
+            "bid": bid, "id": m.id, "chat_id": m.chat_id, "chat_name": name or (f"@{username}" if username else m.sender_name or "Без имени"),
+            "type": m.content_type, "text": (m.text or "")[:300], "date": iso(m.date), "out": m.is_outgoing,
+            "deleted": m.deleted_at is not None,
+        })
+    return web.json_response({"items": items})
+
+
+async def api_bookmark(request: web.Request):
+    """Добавляет сообщение в «Мои важные» или убирает, если оно там уже есть."""
+    if not await premium_owner(request):
+        return locked()
+    uid = request["uid"]
+    body = await read_json(request)
+    try:
+        pk = int(body.get("id"))
+    except (TypeError, ValueError):
+        raise web.HTTPBadRequest(text="bad id")
+    async with Session() as s:
+        row = await s.get(SavedMessage, pk)
+        if not row or row.owner_id != uid:
+            return web.json_response({"error": "not_found"}, status=404)
+        existing = (await s.execute(select(Bookmark).where(Bookmark.owner_id == uid, Bookmark.message_pk == pk))).scalars().first()
+        if existing:
+            await s.delete(existing)
+            star = False
+        else:
+            if (await s.scalar(select(func.count()).select_from(Bookmark).where(Bookmark.owner_id == uid)) or 0) >= MAX_BOOKMARKS:
+                return web.json_response({"error": "limit"}, status=409)
+            s.add(Bookmark(owner_id=uid, message_pk=pk))
+            star = True
+        await s.commit()
+    return web.json_response({"star": star})
 
 
 async def api_history(request: web.Request):
@@ -270,6 +470,11 @@ async def start_web(bot: Bot) -> web.AppRunner:
     app.router.add_get("/", index)
     app.router.add_get("/healthz", health)
     app.router.add_get("/api/me", api_me)
+    app.router.add_post("/api/trial", api_trial)
+    app.router.add_post("/api/settings", api_settings)
+    app.router.add_get("/api/search", api_search)
+    app.router.add_get("/api/important", api_important)
+    app.router.add_post("/api/bookmark", api_bookmark)
     app.router.add_get("/api/chats", api_chats)
     app.router.add_get("/api/messages", api_messages)
     app.router.add_get("/api/history", api_history)

@@ -155,3 +155,46 @@ def test_media_cache_cleanup(tmp_path, monkeypatch):
     assert fresh.exists() and not old.exists() and not part.exists()
     assert maintenance.purge_cached({2}) == 1
     assert not fresh.exists()
+
+
+def test_make_snippet_points_at_match():
+    pytest.importorskip("aiohttp")
+    pytest.importorskip("sqlalchemy")
+    from bot.web import make_snippet
+    text = "Привет! " * 20 + "нужное слово тут " + "конец " * 30
+    snip, hl = make_snippet(text, text.lower().find("нужное"), 6)
+    assert snip[hl:hl + 6] == "нужное"          # подсветка стоит ровно на совпадении, даже с «…» в начале
+    assert snip.startswith("…") and snip.endswith("…")
+    snip, hl = make_snippet("нужное слово", 0, 6)
+    assert hl == 0 and snip[hl:hl + 6] == "нужное"
+    snip, hl = make_snippet("a\nb нужное", 4, 6)  # переносы строк не сдвигают позицию
+    assert snip[hl:hl + 6] == "нужное"
+
+
+def test_trial_rules():
+    pytest.importorskip("sqlalchemy")
+    pytest.importorskip("aiogram")
+    from bot.db import User, grant_days
+    from bot.shop import can_trial
+    u = User(id=1, trial_used=False)
+    assert can_trial(u)
+    assert not can_trial(None)
+    u.trial_used = True
+    assert not can_trial(u)                      # один раз на аккаунт
+    u2 = User(id=2, trial_used=False)
+    grant_days(u2, 1)
+    assert not can_trial(u2)                     # уже есть Premium
+    u3 = User(id=3, trial_used=False)
+    grant_days(u3, 1)
+    u3.premium_until = None
+    assert can_trial(u3)
+
+
+def test_referral_only_for_new_known_users():
+    pytest.importorskip("sqlalchemy")
+    pytest.importorskip("aiogram")
+    from bot.handlers.user import _parse_ref
+    assert _parse_ref("ref_123") == 123
+    assert _parse_ref("ref_abc") is None
+    assert _parse_ref("premium") is None
+    assert _parse_ref(None) is None

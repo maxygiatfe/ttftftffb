@@ -6,8 +6,8 @@ from aiogram import Bot
 from sqlalchemy import func, or_, select, update
 
 from . import crypto, keyboards as k
-from .config import ADMIN_IDS, PRICES_USD
-from .db import PLANS, Payment, Promo, Session, User, UserPromo, grant_premium, now
+from .config import ADMIN_IDS, BOT_USERNAME, PRICES_USD, REF_BONUS_DAYS, TRIAL_DAYS
+from .db import PLANS, Payment, Promo, Session, User, UserPromo, grant_days, grant_premium, now
 from .emoji import te
 from .maintenance import supervised
 
@@ -63,6 +63,38 @@ async def active_promo(s, user_id: int) -> Promo | None:
     return p
 
 
+# ───────────── пробный период ─────────────
+
+def can_trial(u: User | None) -> bool:
+    """Пробный период один раз на аккаунт и только тем, у кого Premium ещё никогда не было."""
+    return bool(
+        TRIAL_DAYS > 0 and u is not None and not u.trial_used and not u.is_premium
+        and u.premium_until is None and not u.premium_forever
+    )
+
+
+async def start_trial(s, uid: int) -> User | None:
+    """Включает пробный период. Возвращает пользователя или None, если он не положен. Коммитит вызывающий."""
+    u = await s.get(User, uid)
+    if not can_trial(u):
+        return None
+    u.trial_used = True
+    grant_days(u, TRIAL_DAYS)
+    return u
+
+
+# ───────────── рефералка ─────────────
+
+def ref_link(uid: int) -> str:
+    return f"https://t.me/{BOT_USERNAME}?start=ref_{uid}"
+
+
+async def ref_stats(s, uid: int) -> dict:
+    invited = await s.scalar(select(func.count()).select_from(User).where(User.referred_by == uid)) or 0
+    paid = await s.scalar(select(func.count()).select_from(User).where(User.referred_by == uid, User.ref_rewarded.is_(True))) or 0
+    return {"invited": invited, "paid": paid, "bonus_days": paid * REF_BONUS_DAYS}
+
+
 async def expire_stale_promo_payments(s, user_id: int, keep_id: int) -> None:
     """Новый счёт с промокодом отменяет старые неоплаченные счета Stars с промокодом: иначе одну скидку можно
     оплатить несколько раз. Крипто-счета не трогаем (их могли уже оплатить), их ловит проверка в activate()."""
@@ -110,6 +142,12 @@ async def activate(bot: Bot, payment_id: int) -> bool:
             u = User(id=p.user_id)
             s.add(u)
         grant_premium(u, p.plan)
+        inviter = None
+        if REF_BONUS_DAYS > 0 and u.referred_by and not u.ref_rewarded:
+            inviter = await s.get(User, u.referred_by)
+            if inviter is not None:
+                grant_days(inviter, REF_BONUS_DAYS)
+                u.ref_rewarded = True
         if p.promo_code:
             promo_problem = not await consume_promo(s, p)
             up = await s.get(UserPromo, p.user_id)
@@ -117,6 +155,14 @@ async def activate(bot: Bot, payment_id: int) -> bool:
                 await s.delete(up)
         await s.commit()
 
+    if inviter is not None:
+        try:
+            await bot.send_message(
+                inviter.id,
+                f"🎁 <b>Ваш приглашённый оформил Premium</b>\n\nВам начислено {REF_BONUS_DAYS} дн. Premium. {inviter.premium_label}.",
+            )
+        except Exception:
+            pass
     title = PLANS[p.plan][0]
     try:
         await bot.send_message(
