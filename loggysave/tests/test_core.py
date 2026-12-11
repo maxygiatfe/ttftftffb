@@ -308,3 +308,21 @@ def test_mute_command_text_describes_deleting():
     text = chat_commands_text()
     assert ".мут" in text and ".размут" in text
     assert "удаля" in text and "Удаление любых сообщений" in text and "Выключить" in text   # честно сказано, что нужно право на удаление
+
+
+def test_mute_cache_only_when_mute_can_work():
+    pytest.importorskip("aiogram")
+    pytest.importorskip("sqlalchemy")
+    from types import SimpleNamespace as NS
+    from bot.handlers.messages import MUTED, cache_mute
+    MUTED.clear()
+    ok = NS(id=7, connection_id="c1", is_premium=True, rights={"can_delete_all_messages": True})
+    cache_mute(ok, 55, True)
+    assert MUTED == {("c1", 55): 7}                      # включено: удаляем сразу из памяти
+    cache_mute(ok, 55, False)
+    assert MUTED == {}                                   # .размут: убрано сразу
+    for bad in (NS(id=7, connection_id="c1", is_premium=False, rights={"can_delete_all_messages": True}),
+                NS(id=7, connection_id="c1", is_premium=True, rights={}),
+                NS(id=7, connection_id=None, is_premium=True, rights={"can_delete_all_messages": True})):
+        cache_mute(bad, 55, True)
+        assert MUTED == {}                               # без Premium, без права или без подключения быстрый путь не включается

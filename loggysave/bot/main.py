@@ -61,6 +61,7 @@ async def main() -> None:
         logging.getLogger(__name__).warning("ENCRYPT_KEY не задан: переписки хранятся в базе открытым текстом")
     await init_db()
     await load_file_ids()
+    await messages.refresh_mute_cache()
     await seed_promos()
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher(storage=MemoryStorage())
@@ -82,6 +83,7 @@ async def main() -> None:
         asyncio.create_task(features.premium_reminder(bot)),
         asyncio.create_task(supervised(bot, "срок хранения данных", retention_step, 6 * 3600)),
         asyncio.create_task(supervised(bot, "очистка кэша медиа", media_cache_step, 1800)),
+        asyncio.create_task(supervised(bot, "кэш мутов", messages.refresh_mute_cache, 60)),
     ]
     if CRYPTO_TOKEN:
         background.append(asyncio.create_task(crypto_watcher(bot)))

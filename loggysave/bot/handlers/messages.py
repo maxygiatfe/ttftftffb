@@ -5,7 +5,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 
-from aiogram import Bot, F, Router
+from aiogram import BaseMiddleware, Bot, F, Router
 from aiogram.dispatcher.event.bases import SkipHandler
 from aiogram.exceptions import TelegramRetryAfter
 from aiogram.types import BusinessMessagesDeleted, CallbackQuery, Message
@@ -22,6 +22,65 @@ from ..maintenance import alert_admins
 from ..stats import chat_stats, owner_stats
 
 router = Router()
+
+# ───────── быстрое удаление сообщений заглушённых собеседников ─────────
+# Проверка идёт из памяти и самой первой (до базы), удаление запускается сразу и параллельно с остальной обработкой.
+MUTED: dict[tuple[str, int], int] = {}   # (id бизнес-подключения, id чата) -> id владельца
+_fast_tasks: set[asyncio.Task] = set()
+
+
+async def refresh_mute_cache() -> None:
+    """Список заглушённых чатов только тех владельцев, у кого мут сейчас реально работает (Premium и право на удаление)."""
+    async with Session() as s:
+        rows = (await s.execute(
+            select(User, MutedChat.chat_id).join(MutedChat, MutedChat.owner_id == User.id)
+            .where(User.connection_id.is_not(None), User.banned.is_not(True))
+        )).all()
+    fresh = {(u.connection_id, chat_id): u.id for u, chat_id in rows
+             if u.is_premium and (u.rights or {}).get("can_delete_all_messages")}
+    for key in [k for k in MUTED if k not in fresh]:  # не очищаем целиком: иначе на миг пропадёт мут у всех
+        del MUTED[key]
+    MUTED.update(fresh)
+
+
+def cache_mute(owner: User, chat_id: int, on: bool) -> None:
+    """Сразу обновляет кэш после .мут / .размут / кнопки, не дожидаясь периодического обновления."""
+    key = (owner.connection_id, chat_id)
+    if on and owner.connection_id and owner.is_premium and (owner.rights or {}).get("can_delete_all_messages"):
+        MUTED[key] = owner.id
+    else:
+        MUTED.pop(key, None)
+
+
+async def _fast_delete(bot: Bot, conn_id: str, message_id: int) -> bool:
+    for attempt in (1, 2):
+        try:
+            await bot.delete_business_messages(conn_id, [message_id])
+            return True
+        except TelegramRetryAfter as e:
+            if attempt == 2:
+                return False
+            await asyncio.sleep(min(e.retry_after, 5))
+        except Exception:
+            return False
+    return False
+
+
+class MuteFastPath(BaseMiddleware):
+    """Самый первый обработчик бизнес-сообщений: если собеседник заглушён, удаляем сообщение немедленно."""
+
+    async def __call__(self, handler, event: Message, data):
+        owner_id = MUTED.get((event.business_connection_id, event.chat.id))
+        if owner_id is not None and event.from_user is not None and event.from_user.id != owner_id:
+            task = asyncio.create_task(_fast_delete(data["bot"], event.business_connection_id, event.message_id))
+            _fast_tasks.add(task)
+            task.add_done_callback(_fast_tasks.discard)
+            data["fast_kill"] = task
+        return await handler(event, data)
+
+
+router.business_message.outer_middleware(MuteFastPath())
+router.edited_business_message.outer_middleware(MuteFastPath())
 log = logging.getLogger(__name__)
 
 MAX_TEXT = 3000
@@ -274,6 +333,7 @@ async def on_command(m: Message, bot: Bot):
                 elif not on and row is not None:
                     await s.delete(row)
                 text, markup = mute_view(on)
+                cache_mute(owner, m.chat.id, on)
                 if on and not (owner.rights or {}).get("can_delete_all_messages"):
                     private_warn = (f"{te('WARN', '⚠️')} Мут включён, но боту не выдано право «Удаление любых сообщений»: "
                                     "новые сообщения собеседника удаляться не будут. Включите его в «Автоматизация чатов».")
@@ -353,6 +413,7 @@ async def mute_button(c: CallbackQuery, bot: Bot):
         elif not on and row is not None:
             await s.delete(row)
         await s.commit()
+    cache_mute(owner, msg.chat.id, on)
     text, markup = mute_view(on)
     for t in (text, re.sub(r"</?tg-emoji[^>]*>", "", text)):
         try:
@@ -395,7 +456,7 @@ async def delete_muted(bot: Bot, owner: User, m: Message) -> None:
 
 
 @router.business_message()
-async def on_message(m: Message, bot: Bot):
+async def on_message(m: Message, bot: Bot, fast_kill: asyncio.Task | None = None):
     reply, job, kill = None, None, False
     async with Session() as s:
         owner = await get_owner(s, bot, m.business_connection_id)
@@ -409,7 +470,7 @@ async def on_message(m: Message, bot: Bot):
             if job is None:  # ИИ не отвечает: может сработать обычный автоответ
                 reply = await autoreply_for(s, owner, m)
         await s.commit()
-    if kill:
+    if kill and not (fast_kill and await fast_kill):  # быстрый путь не сработал: пробуем обычным (заодно предупредим об отсутствии права)
         await delete_muted(bot, owner, m)
     if job:
         await ai_respond(bot, m.chat.id, m.business_connection_id, job)
@@ -419,7 +480,7 @@ async def on_message(m: Message, bot: Bot):
 
 
 @router.edited_business_message()
-async def on_edited(m: Message, bot: Bot):
+async def on_edited(m: Message, bot: Bot, fast_kill: asyncio.Task | None = None):
     notify = None
     async with Session() as s:
         owner = await get_owner(s, bot, m.business_connection_id)
@@ -441,7 +502,7 @@ async def on_edited(m: Message, bot: Bot):
                     peer = await peer_info(s, owner.id, row.chat_id, row.sender_name)
                     notify = (peer, row.id, old, text)
         await s.commit()
-    if kill:
+    if kill and not (fast_kill and await fast_kill):
         await delete_muted(bot, owner, m)
     if notify:
         await notify_edited(bot, owner, *notify)
