@@ -65,3 +65,11 @@ SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
 # ---- пробный период и рефералка ----
 TRIAL_DAYS = int(os.getenv("TRIAL_DAYS", "3"))               # 0 = пробный период выключен
 REF_BONUS_DAYS = int(os.getenv("REF_BONUS_DAYS", "7"))       # дней Premium пригласившему, когда приглашённый впервые оплатит; 0 = выключено
+
+# ---- RollyPay (рубли: СБП, карты, крипта) ----
+ROLLYPAY_API_KEY = os.getenv("ROLLYPAY_API_KEY", "").strip()                 # rpk_live_... из кабинета кассы
+ROLLYPAY_SIGNING_SECRET = os.getenv("ROLLYPAY_SIGNING_SECRET", "").strip()   # секрет подписи вебхуков
+ROLLYPAY_BASE_URL = os.getenv("ROLLYPAY_BASE_URL", "https://rollypay.io/api/v1").rstrip("/")
+ROLLYPAY_TERMINAL_ID = os.getenv("ROLLYPAY_TERMINAL_ID", "").strip()         # необязательно: с API-ключом касса подставляется сама
+ROLLYPAY_TEST = os.getenv("ROLLYPAY_TEST", "") == "1"                        # 1 = песочница: платежи без реальных денег
+ROLLYPAY_ENABLED = bool(ROLLYPAY_API_KEY)

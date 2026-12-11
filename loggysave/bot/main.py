@@ -11,12 +11,12 @@ from aiogram.types import BotCommand, MenuButtonCommands
 import os
 
 from . import secure
-from .config import ADMIN_IDS, BOT_TOKEN, CRYPTO_TOKEN, DATABASE_URL, SENTRY_DSN
+from .config import ADMIN_IDS, BOT_TOKEN, CRYPTO_TOKEN, DATABASE_URL, ROLLYPAY_ENABLED, ROLLYPAY_SIGNING_SECRET, SENTRY_DSN
 from .db import Session, User, init_db
 from .handlers import admin, business, features, messages, payments, user
 from .maintenance import media_cache_step, retention_step, supervised
 from .media import load_file_ids
-from .shop import crypto_watcher, seed_promos
+from .shop import crypto_watcher, rollypay_watcher, seed_promos
 from .web import start_web
 
 BAN_TTL = 15  # секунд: бан/разбан вступает в силу с такой задержкой, зато без запроса к БД на каждый апдейт
@@ -85,6 +85,10 @@ async def main() -> None:
     ]
     if CRYPTO_TOKEN:
         background.append(asyncio.create_task(crypto_watcher(bot)))
+    if ROLLYPAY_ENABLED:
+        background.append(asyncio.create_task(rollypay_watcher(bot)))
+        if not ROLLYPAY_SIGNING_SECRET:
+            logging.getLogger(__name__).warning("RollyPay: не задан ROLLYPAY_SIGNING_SECRET, вебхуки отклоняются (оплаты ловит только опрос раз в минуту)")
     # business_connection / business_message / deleted_business_messages подхватятся автоматически
     await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
 

@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import logging
 
 from aiogram import Bot
@@ -10,8 +11,19 @@ from .config import ASSETS
 from .db import MediaId, Session
 
 log = logging.getLogger(__name__)
-_file_ids: dict[str, str] = {}  # после первой отправки шлём по file_id
+_file_ids: dict[str, str] = {}  # после первой отправки шлём по file_id; ключ = имя файла + отпечаток содержимого
 _tasks: set[asyncio.Task] = set()
+_versions: dict[str, str] = {}
+
+
+def _key(name: str) -> str:
+    """Имя + отпечаток содержимого: подменили картинку, и бот сам загрузит новую, а не покажет старую по сохранённому file_id."""
+    if name not in _versions:
+        try:
+            _versions[name] = hashlib.md5((ASSETS / name).read_bytes()).hexdigest()[:12]
+        except OSError:
+            _versions[name] = "x"
+    return f"{name}@{_versions[name]}"
 
 
 async def load_file_ids() -> None:
@@ -38,17 +50,17 @@ async def _persist(name: str, file_id: str) -> None:
 
 
 def _media(name: str, fresh: bool = False):
-    if not fresh and name in _file_ids:
-        return _file_ids[name]
+    if not fresh and _key(name) in _file_ids:
+        return _file_ids[_key(name)]
     return FSInputFile(ASSETS / name)
 
 
 def _remember(name: str, msg) -> None:
     if isinstance(msg, Message) and msg.photo:
-        fid = msg.photo[-1].file_id
-        if _file_ids.get(name) != fid:
-            _file_ids[name] = fid
-            t = asyncio.create_task(_persist(name, fid))
+        fid, key = msg.photo[-1].file_id, _key(name)
+        if _file_ids.get(key) != fid:
+            _file_ids[key] = fid
+            t = asyncio.create_task(_persist(key, fid))
             _tasks.add(t)
             t.add_done_callback(_tasks.discard)
 
@@ -57,9 +69,9 @@ async def send_photo(bot: Bot, chat_id: int, name: str, caption: str, kb=None) -
     try:
         msg = await bot.send_photo(chat_id, _media(name), caption=caption, reply_markup=kb)
     except TelegramBadRequest:
-        if name not in _file_ids:
+        if _key(name) not in _file_ids:
             raise
-        _file_ids.pop(name, None)  # file_id устарел (например, сменили токен бота): грузим файл заново
+        _file_ids.pop(_key(name), None)  # file_id устарел (например, сменили токен бота): грузим файл заново
         msg = await bot.send_photo(chat_id, _media(name, fresh=True), caption=caption, reply_markup=kb)
     _remember(name, msg)
     return msg
@@ -75,9 +87,9 @@ async def show(c: CallbackQuery, name: str, caption: str, kb=None) -> None:
         except TelegramBadRequest as e:
             if "not modified" in str(e):
                 return
-            if name not in _file_ids:
+            if _key(name) not in _file_ids:
                 raise
-            _file_ids.pop(name, None)
+            _file_ids.pop(_key(name), None)
             res = await msg.edit_media(InputMediaPhoto(media=_media(name, fresh=True), caption=caption), reply_markup=kb)
             _remember(name, res)
     else:

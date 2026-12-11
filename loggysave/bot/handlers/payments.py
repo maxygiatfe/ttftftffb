@@ -1,4 +1,4 @@
-"""Покупка Premium: Telegram Stars, CryptoBot, промокоды."""
+"""Покупка Premium: Telegram Stars, CryptoBot, RollyPay (рубли), промокоды."""
 import html
 import logging
 
@@ -7,12 +7,13 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 
-from .. import crypto, keyboards as k
-from ..config import BANNER, CRYPTO_TOKEN
+from .. import crypto, keyboards as k, rollypay
+from ..config import BANNER, BOT_USERNAME, CRYPTO_TOKEN, ROLLYPAY_ENABLED
 from ..db import PLANS, Payment, Session, UserPromo
 from ..media import show
 from ..maintenance import alert_admins
-from ..shop import activate, active_promo, check_crypto, check_promo, expire_stale_promo_payments, stars_price, usd_price
+from ..shop import (activate, active_promo, check_crypto, check_promo, check_rollypay, expire_stale_promo_payments,
+                    make_order_id, rub_price, stars_price, usd_price)
 
 router = Router()
 log = logging.getLogger(__name__)
@@ -24,6 +25,8 @@ class PromoForm(StatesGroup):
 
 def method_kb(plan: str):
     rows = [[k.btn("Telegram Stars", cb=f"pay:stars:{plan}", style="primary", icon="STARS")]]
+    if ROLLYPAY_ENABLED:
+        rows.append([k.btn("💳 Рубли: СБП, карта, крипта", cb=f"pay:rolly:{plan}", style="primary")])
     if CRYPTO_TOKEN:
         rows.append([k.btn("💎 Криптовалюта (CryptoBot)", cb=f"pay:crypto:{plan}", style="primary")])
     rows.append([k.btn("Назад", cb="premium:menu", style="danger", icon="BACK")])
@@ -38,6 +41,8 @@ def plan_text(plan: str, pct: int, code: str | None) -> str:
         lines.append(f"⭐ <s>{base_stars}</s> → <b>{stars}</b> (−{pct}%, промокод {html.escape(code)})")
     else:
         lines.append(f"⭐ <b>{stars}</b> звёзд")
+    if ROLLYPAY_ENABLED:
+        lines.append(f"💳 Рублями: <b>{rub_price(plan, pct)} ₽</b>")
     if CRYPTO_TOKEN:
         lines.append(f"💎 В крипте: <b>${usd_price(plan, pct):.2f}</b>")
     lines.append("\nВыберите способ оплаты:")
@@ -51,6 +56,8 @@ async def create_payment(user_id: int, plan: str, method: str):
         pct = promo.percent if promo else 0
         if method == "stars":
             amount, currency = float(stars_price(plan, pct)), "XTR"
+        elif method == "rollypay":
+            amount, currency = float(rub_price(plan, pct)), "RUB"
         else:
             amount, currency = usd_price(plan, pct), "USD"
         p = Payment(user_id=user_id, plan=plan, method=method, amount=amount, currency=currency,
@@ -137,6 +144,43 @@ async def stars_paid(m: Message, bot: Bot):
     await activate(bot, pid)
 
 
+# ───────────── RollyPay (рубли) ─────────────
+
+@router.callback_query(F.data.startswith("pay:rolly:"))
+async def pay_rolly(c: CallbackQuery):
+    plan = c.data.split(":")[2]
+    if not ROLLYPAY_ENABLED or plan not in PLANS:
+        return await c.answer("Оплата рублями пока недоступна", show_alert=True)
+    pid, rub = await create_payment(c.from_user.id, plan, "rollypay")
+    try:
+        res = await rollypay.create_payment(
+            rub, make_order_id(pid), f"LoggySave Premium: {PLANS[plan][0]}",
+            redirect_url=f"https://t.me/{BOT_USERNAME}", metadata={"payment_id": pid, "user_id": c.from_user.id},
+        )
+        pay_url, rp_id = res["pay_url"], res["payment_id"]
+    except Exception:
+        log.exception("RollyPay: не удалось создать платёж")
+        async with Session() as s:  # счёт не создан: не оставляем висеть
+            p = await s.get(Payment, pid)
+            p.status = "expired"
+            await s.commit()
+        return await c.answer("Не удалось создать счёт. Попробуйте позже или выберите другой способ.", show_alert=True)
+    async with Session() as s:
+        p = await s.get(Payment, pid)
+        p.external_id = rp_id
+        await s.commit()
+    await c.message.answer(
+        f"💳 <b>Счёт на {rub:.0f} ₽</b>\nТариф: {PLANS[plan][0]}\n\n"
+        "Оплатите по ссылке (СБП, карта или крипта). Premium включится сам, обычно в течение минуты. "
+        "Счёт действует около 30 минут. Если Premium не появился после оплаты, нажмите «Проверить оплату».",
+        reply_markup=k.kb([
+            [k.btn("Оплатить", url=pay_url, style="success")],
+            [k.btn("Проверить оплату", cb=f"chk:{pid}", style="primary")],
+        ]),
+    )
+    await c.answer()
+
+
 # ───────────── Крипта ─────────────
 
 @router.callback_query(F.data.startswith("pay:crypto:"))
@@ -176,9 +220,9 @@ async def check_payment(c: CallbackQuery, bot: Bot):
     if p.status == "paid":
         return await c.answer("Оплата уже получена, Premium активен", show_alert=True)
     try:
-        ok = await check_crypto(bot, only_id=pid)
+        ok = await (check_rollypay if p.method == "rollypay" else check_crypto)(bot, only_id=pid)
     except Exception:
-        log.exception("check_crypto")
+        log.exception("проверка оплаты")
         return await c.answer("Не удалось проверить оплату. Попробуйте позже.", show_alert=True)
     if not ok:
         await c.answer("Оплата пока не найдена. Подождите минуту и нажмите снова.", show_alert=True)

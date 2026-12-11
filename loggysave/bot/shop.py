@@ -1,15 +1,18 @@
 """Цены, промокоды и активация Premium после оплаты (общая логика для Stars и крипты)."""
 import logging
+import re
+import uuid
 from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 
 from aiogram import Bot
 from sqlalchemy import func, or_, select, update
 
-from . import crypto, keyboards as k
-from .config import ADMIN_IDS, BOT_USERNAME, PRICES_USD, REF_BONUS_DAYS, TRIAL_DAYS
-from .db import PLANS, Payment, Promo, Session, User, UserPromo, grant_days, grant_premium, now
+from . import crypto, keyboards as k, rollypay
+from .config import ADMIN_IDS, BOT_USERNAME, PRICES_RUB, PRICES_USD, REF_BONUS_DAYS, ROLLYPAY_TEST, TRIAL_DAYS
+from .db import PLANS, Payment, Promo, Session, User, UserPromo, grant_days, grant_premium, now, revoke_plan
 from .emoji import te
-from .maintenance import supervised
+from .maintenance import alert_admins, supervised
 
 CRYPTO_LOOKBACK = timedelta(days=7)  # счёт живёт час, но бот мог лежать: сверяем неделю, чтобы не потерять оплату
 
@@ -29,6 +32,10 @@ def stars_price(plan: str, pct: int = 0) -> int:
 
 def usd_price(plan: str, pct: int = 0) -> float:
     return max(0.1, round(PRICES_USD[plan] * (100 - pct) / 100, 2))
+
+
+def rub_price(plan: str, pct: int = 0) -> int:
+    return max(1, round(PRICES_RUB[plan] * (100 - pct) / 100))
 
 
 async def seed_promos() -> None:
@@ -172,7 +179,8 @@ async def activate(bot: Bot, payment_id: int) -> bool:
         )
     except Exception:
         log.exception("не удалось отправить подтверждение оплаты")
-    amount = f"{int(p.amount)} ⭐" if p.method == "stars" else f"${p.amount:.2f}"
+    amount = (f"{int(p.amount)} ⭐" if p.method == "stars"
+              else f"{p.amount:.0f} ₽" if p.currency == "RUB" else f"${p.amount:.2f}")
     for admin_id in ADMIN_IDS:
         try:
             await bot.send_message(admin_id, f"💰 Оплата: {p.user_id} · {title} · {amount} ({p.method})"
@@ -213,3 +221,143 @@ async def check_crypto(bot: Bot, only_id: int | None = None) -> bool:
 
 async def crypto_watcher(bot: Bot) -> None:
     await supervised(bot, "проверка крипто-платежей", lambda: check_crypto(bot), 15)
+
+
+# ───────────── RollyPay (рубли) ─────────────
+
+ROLLY_PENDING_DAYS = 3
+
+
+def make_order_id(pid: int) -> str:
+    """lg<id платежа>-<случайный хвост>: хвост защищает от повторов order_id, если база когда-нибудь сбросится."""
+    return f"lg{pid}-{uuid.uuid4().hex[:8]}"
+
+
+def parse_order_id(order_id: str | None) -> int | None:
+    m = re.fullmatch(r"lg(\d+)-[0-9a-f]{8}", order_id or "")
+    return int(m.group(1)) if m else None
+
+
+async def reverse_payment(bot: Bot, pid: int, why: str) -> None:
+    """Возврат или чарджбек оплаченного платежа: снимаем оплаченный срок и сообщаем админам. Безопасно вызывать повторно."""
+    async with Session() as s:
+        res = await s.execute(update(Payment).where(Payment.id == pid, Payment.status == "paid").values(status="refunded"))
+        if res.rowcount != 1:
+            await s.rollback()
+            return
+        p = await s.get(Payment, pid)
+        u = await s.get(User, p.user_id)
+        if u and p.plan in PLANS:
+            revoke_plan(u, p.plan)
+        await s.commit()
+    try:
+        await bot.send_message(p.user_id, "Платёж возвращён, оплаченный им срок Premium снят.")
+    except Exception:
+        pass
+    await alert_admins(bot, f"reverse:{pid}", f"↩️ RollyPay: {why} по платежу #{pid} (пользователь {p.user_id}). Срок Premium снят.", cooldown=0)
+
+
+async def apply_rollypay_status(bot: Bot, pid: int, status: str) -> bool:
+    """Приводит наш платёж в соответствие со статусом в RollyPay. True, если активировали Premium."""
+    if status == "paid":
+        async with Session() as s:  # поздняя оплата: платёж мог уже истечь у нас
+            await s.execute(update(Payment).where(Payment.id == pid, Payment.status == "expired").values(status="pending"))
+            await s.commit()
+        return await activate(bot, pid)
+    if status in ("expired", "canceled"):
+        async with Session() as s:
+            await s.execute(update(Payment).where(Payment.id == pid, Payment.status == "pending").values(status="expired"))
+            await s.commit()
+        return False
+    if status in ("refunded", "chargeback"):
+        await reverse_payment(bot, pid, "возврат" if status == "refunded" else "чарджбек")
+    return False
+
+
+async def _notify_underpaid(bot: Bot, p: Payment, ev: dict) -> None:
+    cp = ev.get("crypto_paid") or {}
+    try:
+        await bot.send_message(
+            p.user_id,
+            "⚠️ Пришла только часть суммы.\n"
+            f"Осталось доплатить: {cp.get('crypto_remaining', '?')} {cp.get('crypto_currency', '')}"
+            f" (≈ {cp.get('remaining', '?')} ₽) до {cp.get('top_up_until', 'конца срока')}.\n"
+            "Доплачивать нужно на тот же адрес. Premium включится после полной оплаты.",
+        )
+    except Exception:
+        pass
+
+
+async def process_rollypay_event(bot: Bot, ev: dict) -> str:
+    """Обрабатывает проверенный по подписи вебхук. Исключение = ответ 500, и RollyPay повторит доставку.
+    Возвращает короткую пометку для лога."""
+    if ev.get("test") and not ROLLYPAY_TEST:
+        return "тестовый колбэк проигнорирован"
+    pid = parse_order_id(ev.get("order_id"))
+    status, rp_id = ev.get("status"), ev.get("payment_id")
+    if pid is None:
+        log.warning("RollyPay: неизвестный order_id %r", ev.get("order_id"))
+        return "неизвестный order_id"
+    async with Session() as s:
+        p = await s.get(Payment, pid)
+    if p is None or p.method != "rollypay":
+        log.warning("RollyPay: платёж %s не найден", pid)
+        return "платёж не найден"
+    if p.external_id and rp_id and p.external_id != rp_id:
+        await alert_admins(bot, f"rp-mismatch:{pid}", f"⚠️ RollyPay: payment_id не совпал со счётом #{pid} ({rp_id}). Разберитесь вручную.", cooldown=0)
+        return "payment_id не совпал"
+
+    if ev.get("event_type") == "payment.underpaid":
+        await _notify_underpaid(bot, p, ev)
+        return "недоплата"
+
+    if status == "paid":
+        try:
+            same = (ev.get("currency") == "RUB"
+                    and abs(Decimal(str(ev.get("amount"))) - Decimal(str(round(p.amount, 2)))) < Decimal("0.01"))
+        except InvalidOperation:
+            same = False
+        if not same:
+            await alert_admins(bot, f"rp-amount:{pid}",
+                               f"⚠️ RollyPay: сумма оплаты не совпала со счётом #{pid} (пришло {ev.get('amount')} {ev.get('currency')}, ждали {p.amount:.2f} RUB). "
+                               "Premium не выдан.", cooldown=0)
+            return "сумма не совпала"
+        # подтверждаем статус отдельным запросом к API (если он недоступен, вебхук получит 500 и придёт повторно)
+        remote = await rollypay.get_payment(rp_id)
+        if remote.get("status") != "paid" or remote.get("order_id") != ev.get("order_id"):
+            await alert_admins(bot, f"rp-unconfirmed:{pid}", f"⚠️ RollyPay: вебхук об оплате #{pid} не подтвердился запросом к API.", cooldown=0)
+            return "не подтверждено API"
+
+    if p.external_id is None and rp_id:
+        async with Session() as s:
+            await s.execute(update(Payment).where(Payment.id == pid, Payment.external_id.is_(None)).values(external_id=rp_id))
+            await s.commit()
+    await apply_rollypay_status(bot, pid, status)
+    return f"статус {status}"
+
+
+async def check_rollypay(bot: Bot, only_id: int | None = None) -> bool:
+    """Опрашивает RollyPay по неоплаченным счетам: подстраховка на случай, если вебхук не настроен или не дошёл."""
+    async with Session() as s:
+        q = select(Payment).where(
+            Payment.method == "rollypay", Payment.status == "pending", Payment.external_id.is_not(None),
+            Payment.created_at > now() - timedelta(days=ROLLY_PENDING_DAYS),
+        )
+        if only_id:
+            q = q.where(Payment.id == only_id)
+        pays = list((await s.execute(q.order_by(Payment.id.desc()).limit(50))).scalars().all())
+    activated = False
+    for p in pays:
+        try:
+            remote = await rollypay.get_payment(p.external_id)
+            if remote.get("status") in ("paid", "expired", "canceled"):
+                activated |= await apply_rollypay_status(bot, p.id, remote["status"])
+        except Exception:
+            if only_id:
+                raise
+            log.exception("RollyPay: не удалось проверить платёж %s", p.id)
+    return activated
+
+
+async def rollypay_watcher(bot: Bot) -> None:
+    await supervised(bot, "проверка платежей RollyPay", lambda: check_rollypay(bot), 60)

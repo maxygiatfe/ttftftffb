@@ -11,10 +11,12 @@ from aiogram import Bot
 from aiohttp import web
 from sqlalchemy import func, select
 
+from . import rollypay
 from .config import (BOT_TOKEN, BOT_USERNAME, MEDIA_CACHE as CACHE, PORT, PRIVACY_URL, REF_BONUS_DAYS,
-                     RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM, SUPPORT_URL, TERMS_URL, TRIAL_DAYS, WEBAPP_DIR)
+                     RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM, ROLLYPAY_SIGNING_SECRET, SUPPORT_URL, TERMS_URL,
+                     TRIAL_DAYS, WEBAPP_DIR)
 from .db import Bookmark, BusinessChat, MessageVersion, SavedMessage, Session, User
-from .shop import can_trial, ref_link, ref_stats, start_trial
+from .shop import can_trial, process_rollypay_event, ref_link, ref_stats, start_trial
 from .stats import owner_stats
 
 log = logging.getLogger(__name__)
@@ -464,11 +466,36 @@ async def health(_request: web.Request):
     return web.Response(text="ok")
 
 
+async def rollypay_webhook(request: web.Request):
+    """Колбэки RollyPay. Подпись проверяется до любой обработки; на ошибки отвечаем 5xx, чтобы RollyPay повторил доставку."""
+    body = await request.read()
+    if not ROLLYPAY_SIGNING_SECRET:
+        log.error("пришёл вебхук RollyPay, но ROLLYPAY_SIGNING_SECRET не задан")
+        return web.Response(status=503, text="not configured")
+    if not rollypay.verify_signature(body, request.headers.get("X-Timestamp", ""), request.headers.get("X-Signature", "")):
+        log.warning("вебхук RollyPay с неверной подписью")
+        return web.Response(status=403, text="Invalid signature")
+    try:
+        event = json.loads(body)
+        if not isinstance(event, dict):
+            raise ValueError
+    except ValueError:
+        return web.Response(status=400, text="bad json")
+    try:
+        note = await process_rollypay_event(request.app["bot"], event)
+    except Exception:
+        log.exception("ошибка обработки вебхука RollyPay")
+        return web.Response(status=500, text="error")
+    log.info("вебхук RollyPay %s: %s", event.get("event_type"), note)
+    return web.Response(text="OK")
+
+
 async def start_web(bot: Bot) -> web.AppRunner:
     app = web.Application(middlewares=[auth_mw])
     app["bot"] = bot
     app.router.add_get("/", index)
     app.router.add_get("/healthz", health)
+    app.router.add_post("/webhooks/rollypay", rollypay_webhook)
     app.router.add_get("/api/me", api_me)
     app.router.add_post("/api/trial", api_trial)
     app.router.add_post("/api/settings", api_settings)

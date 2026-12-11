@@ -198,3 +198,29 @@ def test_referral_only_for_new_known_users():
     assert _parse_ref("ref_abc") is None
     assert _parse_ref("premium") is None
     assert _parse_ref(None) is None
+
+
+def test_rollypay_signature():
+    pytest.importorskip("aiohttp")
+    from bot.rollypay import verify_signature
+    body = b'{"event_type":"payment.paid","order_id":"lg5-abcdef12","status":"paid"}'
+    ts = "1760000000"
+    sig = hmac.new(b"secret", ts.encode() + b"." + body, hashlib.sha256).hexdigest()  # timestamp + "." + body
+    assert verify_signature(body, ts, sig, secret="secret")
+    assert not verify_signature(body + b" ", ts, sig, secret="secret")   # тело подменили
+    assert not verify_signature(body, "1760000001", sig, secret="secret")  # timestamp подменили
+    assert not verify_signature(body, ts, sig, secret="other")
+    assert not verify_signature(body, ts, "", secret="secret")
+    assert not verify_signature(body, ts, sig, secret="")                # секрет не задан: всегда отказ
+
+
+def test_rollypay_order_ids_and_prices():
+    pytest.importorskip("aiogram")
+    pytest.importorskip("sqlalchemy")
+    from bot.shop import make_order_id, parse_order_id, rub_price
+    oid = make_order_id(42)
+    assert oid.startswith("lg42-") and parse_order_id(oid) == 42
+    assert parse_order_id("order_1") is None and parse_order_id(None) is None and parse_order_id("lg42") is None
+    assert rub_price("month") == 299
+    assert rub_price("month", 27) == 218
+    assert rub_price("week", 99) >= 1
