@@ -307,4 +307,4 @@ def test_mute_command_text_describes_deleting():
     from bot.helpers import chat_commands_text
     text = chat_commands_text()
     assert ".мут" in text and ".размут" in text
-    assert "удаляются" in text and "Удаление любых сообщений" in text   # честно сказано, что нужно право на удаление
+    assert "удаля" in text and "Удаление любых сообщений" in text and "Выключить" in text   # честно сказано, что нужно право на удаление

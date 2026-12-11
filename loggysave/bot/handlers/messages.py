@@ -249,7 +249,7 @@ async def autoreply_for(s, owner: User, m: Message) -> str | None:
 @router.business_message(F.text.regexp(helpers.CHAT_CMD_RE, flags=re.IGNORECASE))
 async def on_command(m: Message, bot: Bot):
     """Команды владельца прямо в чатах: .нг, .итог, .наша стата, .мут, .размут, .команды. Команда удаляется, вместо неё уходит результат."""
-    to_owner = False
+    to_owner, markup, private_warn = False, None, None
     async with Session() as s:
         owner = await get_owner(s, bot, m.business_connection_id)
         if owner is None or not m.from_user or m.from_user.id != owner.id:
@@ -263,28 +263,29 @@ async def on_command(m: Message, bot: Bot):
             text = helpers.year_summary(st, today.year)
         elif cmd == ".наша стата":
             text = helpers.chat_summary(await chat_stats(s, owner.id, m.chat.id))
-        elif cmd in (".мут", ".размут"):  # результат видит только владелец, собеседнику ничего не уходит
-            peer = await peer_info(s, owner.id, m.chat.id, m.chat.full_name or "")
-            row = await s.get(MutedChat, (owner.id, m.chat.id))
-            if cmd == ".мут" and not owner.is_premium:
-                text = f"{te('WARN', '⚠️')} Команда <code>.мут</code> доступна с Premium."
-            elif cmd == ".мут":
-                if row is None:
-                    s.add(MutedChat(owner_id=owner.id, chat_id=m.chat.id))
-                no_right = "" if (owner.rights or {}).get("can_delete_all_messages") else (
-                    f"\n\n{te('WARN', '⚠️')} Боту не выдано право «Удаление любых сообщений»: без него новые сообщения "
-                    "удаляться не будут. Включите его в «Автоматизация чатов».")
-                text = (f"{te('OFF', '🔕')} <b>Собеседник заглушен:</b> {who_html(peer)}\n\n"
-                        "Его новые сообщения сразу удаляются, а бот в этом чате молчит: без автоответов, ИИ и уведомлений. "
-                        "Копии сообщений остаются у вас в «Мои чаты».\nСнять: <code>.размут</code> в этом чате." + no_right)
+        elif cmd in (".мут", ".размут"):
+            on = cmd == ".мут"
+            if on and not owner.is_premium:  # про Premium пишем только владельцу, не в чат
+                text, to_owner = f"{te('WARN', '⚠️')} Команда <code>.мут</code> доступна с Premium.", True
             else:
-                if row is not None:
+                row = await s.get(MutedChat, (owner.id, m.chat.id))
+                if on and row is None:
+                    s.add(MutedChat(owner_id=owner.id, chat_id=m.chat.id))
+                elif not on and row is not None:
                     await s.delete(row)
-                text = f"{te('ON', '🔔')} <b>Собеседник размучен:</b> {who_html(peer)}"
-            to_owner = True
+                text, markup = mute_view(on)
+                if on and not (owner.rights or {}).get("can_delete_all_messages"):
+                    private_warn = (f"{te('WARN', '⚠️')} Мут включён, но боту не выдано право «Удаление любых сообщений»: "
+                                    "новые сообщения собеседника удаляться не будут. Включите его в «Автоматизация чатов».")
         else:  # .команды: список уходит только владельцу, в чат с собеседником ничего не пишем
             text, to_owner = helpers.chat_commands_text(), True
         await s.commit()
+    if markup is not None:  # .мут / .размут: команда прямо в чате превращается в сообщение с кнопкой
+        if private_warn:
+            await safe_send(lambda: bot.send_message(owner.id, private_warn))
+        if not await show_mute(bot, m, text, markup):
+            log.error("не удалось показать результат .мут")
+        return
     # сначала отправляем результат (если не вышло, команда останется в чате), потом удаляем команду
     try:
         try:
@@ -297,6 +298,69 @@ async def on_command(m: Message, bot: Bot):
         await bot.delete_business_messages(m.business_connection_id, [m.message_id])
     except Exception:
         log.info("не удалось удалить команду (нужно право «удалять свои сообщения»)")
+
+
+def mute_view(on: bool):
+    """Сообщение в чате и красная/зелёная кнопка под ним."""
+    if on:
+        return (f"{te('OFF', '🔇')} <b>Мут включён.</b> Пользователь замучен.",
+                k.kb([[k.btn("Выключить", cb="mute:off", style="danger")]]))
+    return (f"{te('ON', '🔊')} <b>Мут выключен.</b> Пользователь размучен.",
+            k.kb([[k.btn("Включить", cb="mute:on", style="success")]]))
+
+
+async def show_mute(bot: Bot, m: Message, text: str, markup) -> bool:
+    """Правит сообщение с командой прямо в чате. Если изменить нельзя, отправляет новое и удаляет команду.
+    Если не приняли премиум-эмодзи, повторяет без них."""
+    plain = re.sub(r"</?tg-emoji[^>]*>", "", text)
+    for t in (text, plain):
+        try:
+            await bot.edit_message_text(t, business_connection_id=m.business_connection_id, chat_id=m.chat.id,
+                                        message_id=m.message_id, reply_markup=markup)
+            return True
+        except Exception:
+            continue
+    for t in (text, plain):
+        try:
+            await bot.send_message(m.chat.id, t, business_connection_id=m.business_connection_id, reply_markup=markup)
+        except Exception:
+            continue
+        try:
+            await bot.delete_business_messages(m.business_connection_id, [m.message_id])
+        except Exception:
+            log.info("не удалось удалить команду (нужно право «удалять свои сообщения»)")
+        return True
+    return False
+
+
+@router.callback_query(F.data.in_({"mute:on", "mute:off"}))
+async def mute_button(c: CallbackQuery, bot: Bot):
+    """Кнопка под сообщением «Мут включён»: нажать может только владелец чата."""
+    msg = c.message
+    conn_id = getattr(msg, "business_connection_id", None)
+    if conn_id is None or getattr(msg, "chat", None) is None:
+        return await c.answer("Не удалось определить чат", show_alert=True)
+    on = c.data == "mute:on"
+    async with Session() as s:
+        owner = await get_owner(s, bot, conn_id)
+        if owner is None or owner.id != c.from_user.id:
+            return await c.answer("Эта кнопка только для владельца чата", show_alert=True)
+        if on and not owner.is_premium:
+            return await c.answer("Мут доступен с Premium", show_alert=True)
+        row = await s.get(MutedChat, (owner.id, msg.chat.id))
+        if on and row is None:
+            s.add(MutedChat(owner_id=owner.id, chat_id=msg.chat.id))
+        elif not on and row is not None:
+            await s.delete(row)
+        await s.commit()
+    text, markup = mute_view(on)
+    for t in (text, re.sub(r"</?tg-emoji[^>]*>", "", text)):
+        try:
+            await msg.edit_text(t, reply_markup=markup)
+            break
+        except Exception:
+            continue
+    await c.answer("Мут включён" if on else "Мут выключен")
 
 
 async def _send_command_result(bot: Bot, m: Message, owner_id: int, text: str, to_owner: bool) -> None:
