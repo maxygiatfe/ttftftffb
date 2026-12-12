@@ -64,12 +64,19 @@ async def apply_status(bot: Bot, uid: int, mode: str | None, refresh=False):
         u = await s.scalar(select(User).where(User.id == uid).with_for_update())
         if not u or u.banned or not u.connected or not u.connection_id:
             raise ValueError("Сначала подключите бота в «Автоматизации чатов».")
-        if not (u.rights or {}).get("can_change_name"):
-            raise ValueError("Включите право «Изменять имя профиля» в настройках Business-бота.")
         if refresh and u.profile_status != mode:
             return u
-        if mode is not None and u.status_base_first is None:
+        connection = None
+        if not refresh or not (u.rights or {}).get("can_edit_name"):
             connection = await bot.get_business_connection(u.connection_id)
+            if connection.user.id != uid or not connection.is_enabled:
+                raise ValueError("Подключение Business не активно. Подключите бота заново.")
+            u.rights = connection.rights.model_dump(exclude_none=True) if connection.rights else {}
+        if not (u.rights or {}).get("can_edit_name"):
+            await s.commit()
+            raise ValueError("Включите право «Изменять имя профиля» в настройках Business-бота.")
+        if mode is not None and u.status_base_first is None:
+            connection = connection or await bot.get_business_connection(u.connection_id)
             u.status_base_first = connection.user.first_name
             u.status_base_last = connection.user.last_name or ""
         if u.status_base_first is None:

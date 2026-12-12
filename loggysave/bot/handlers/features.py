@@ -40,6 +40,18 @@ def back_btn(cb: str = "menu:main"):
     return k.btn("Назад", cb=cb, style="danger", icon="BACK")
 
 
+@router.callback_query(F.data == "menu:more")
+async def more_menu(c: CallbackQuery):
+    await show(c, BANNER, f"{te('COMMANDS', '📋')} <b>Ещё</b>\n\nСохранённое, достижения и полезные команды.", k.kb([
+        [k.btn("Мои важные", cb="menu:important", icon="IMPORTANT")],
+        [k.btn("Достижения", cb="menu:achievements", icon="ACHIEVEMENTS")],
+        [k.btn("Все команды", cb="menu:commands", icon="COMMANDS")],
+        [k.btn("Язык", cb="menu:lang", icon="LANG")],
+        [back_btn()],
+    ]))
+    await c.answer()
+
+
 # ───────────────────────── Мои важные ─────────────────────────
 
 def snippet(row: SavedMessage, limit: int = 70) -> str:

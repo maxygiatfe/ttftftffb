@@ -78,19 +78,12 @@ def main_kb(u):
         else btn("Мои чаты", cb="chats", style="primary", icon="CHATS")
     )
 
-    def toggle(label, flag, data):
-        return btn(label, cb=data, style="success" if flag else "danger", icon="ON" if flag else "OFF")
-
     return kb([
         [chats],
-        [btn("Мой профиль", cb="menu:profile", icon="PROFILE"), btn("Язык", cb="menu:lang", icon="LANG")],
-        [toggle("Удаления", u.notify_deleted, "toggle:deleted"), toggle("Изменения", u.notify_edited, "toggle:edited")],
-        [btn("Мой статус", cb="menu:status", style="primary", icon="STATUS")],
-        [btn("Все команды", cb="menu:commands", icon="COMMANDS")],
-        [btn("Мои важные", cb="menu:important", icon="IMPORTANT"), btn("Достижения", cb="menu:achievements", icon="ACHIEVEMENTS")],
+        [btn("Мой профиль", cb="menu:profile", icon="PROFILE"), btn("Мой статус", cb="menu:status", style="primary", icon="STATUS")],
+        [btn("Ещё", cb="menu:more", icon="COMMANDS")],
         [btn("Тот самый Премиум", cb="premium:menu", style="success", icon="PREMIUM")],
         [btn("Пригласить друзей", cb="menu:ref", icon="PROMO"), btn("Поддержка", cb="menu:support", icon="TOOLS")],
-        *([docs_row()] if docs_row() else []),
     ])
 
 

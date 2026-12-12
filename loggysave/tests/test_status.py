@@ -26,10 +26,11 @@ def test_status_preserves_and_restores_name(monkeypatch):
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
             async with sessions() as s:
-                s.add(User(id=7, connected=True, connection_id="test", rights={"can_change_name": True}))
+                s.add(User(id=7, connected=True, connection_id="test", rights={"can_edit_name": False}))
                 await s.commit()
             bot = SimpleNamespace(get_business_connection=AsyncMock(return_value=SimpleNamespace(
-                user=SimpleNamespace(first_name="Александр", last_name="Иванов"))),
+                user=SimpleNamespace(id=7, first_name="Александр", last_name="Иванов"),
+                is_enabled=True, rights=SimpleNamespace(model_dump=lambda **kwargs: {"can_edit_name": True}))),
                 set_business_account_name=AsyncMock())
             await status.apply_status(bot, 7, "custom:Отдыхаю")
             assert bot.set_business_account_name.call_args.kwargs["first_name"] == "Александр · Отдыхаю"
@@ -44,6 +45,7 @@ def test_status_preserves_and_restores_name(monkeypatch):
                 u = await s.get(User, 7)
                 u.rights = {}
                 await s.commit()
+            bot.get_business_connection.return_value.rights = SimpleNamespace(model_dump=lambda **kwargs: {})
             with pytest.raises(ValueError, match="Изменять имя"):
                 await status.apply_status(bot, 7, "time")
         finally:
