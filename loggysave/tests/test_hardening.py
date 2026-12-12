@@ -9,12 +9,13 @@ from unittest.mock import AsyncMock
 import pytest
 from aiohttp import web as aio_web
 from aiohttp.test_utils import TestClient, TestServer
+from cryptography.fernet import Fernet
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from bot import secure, shop, web
 from bot.config import BOT_TOKEN
-from bot.db import Base, Payment, SavedMessage, User, now
+from bot.db import Base, BusinessChat, Payment, SavedMessage, User, now
 from test_core import _init_data
 
 
@@ -111,7 +112,7 @@ def test_api_and_file_access_and_downloads(tmp_path, monkeypatch):
 
             bot = SimpleNamespace(download=AsyncMock(side_effect=download))
             app = aio_web.Application(middlewares=[web.auth_mw])
-            app["bot"] = bot
+            app[web.BOT_KEY] = bot
             app.router.add_get("/api/me", web.api_me)
             app.router.add_get("/api/avatar", web.api_avatar)
             app.router.add_post("/api/settings", web.api_settings)
@@ -145,6 +146,77 @@ def test_api_and_file_access_and_downloads(tmp_path, monkeypatch):
                     owner.banned = True
                     await s.commit()
                 assert (await client.get(url)).status == 403
+        finally:
+            await engine.dispose()
+    asyncio.run(run())
+
+
+def test_archive_search_paginates_and_chat_previews_stay_scoped(monkeypatch):
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        monkeypatch.setattr(web, "Session", sessions)
+        monkeypatch.setattr(web, "SEARCH_SCAN", 3)
+        monkeypatch.setattr(web, "SEARCH_BATCH", 2)
+        monkeypatch.setattr(web, "SEARCH_LIMIT", 1)
+        web._hits.clear()
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            async with sessions() as s:
+                s.add_all([
+                    User(id=43, premium_forever=True),
+                    BusinessChat(owner_id=43, chat_id=10, name="Чат"),
+                    BusinessChat(owner_id=43, chat_id=20, name="Пустой чат"),
+                    BusinessChat(owner_id=44, chat_id=10, name="Другой владелец"),
+                ])
+                for pk, owner, chat, text in [
+                    (1, 43, 10, "старый адрес"), (2, 43, 99, "адрес из другого чата"),
+                    (3, 43, 10, "новый адрес"), (4, 43, 10, "нет совпадения"),
+                    (5, 43, 10, "ещё текст"), (6, 43, 10, "последнее сообщение"),
+                    (7, 44, 10, "чужой адрес"),
+                ]:
+                    s.add(SavedMessage(id=pk, owner_id=owner, chat_id=chat, message_id=pk, sender_id=owner,
+                                       text=text, deleted_at=now() if pk == 6 else None))
+                await s.commit()
+
+            monkeypatch.setattr(secure, "_f", Fernet(Fernet.generate_key()))
+            async with sessions() as s:
+                latest_match = await s.get(SavedMessage, 3)
+                latest_match.text = "новый адрес (зашифрован)"
+                await s.commit()
+
+            app = aio_web.Application(middlewares=[web.auth_mw])
+            app.router.add_get("/api/search", web.api_search)
+            app.router.add_get("/api/chats", web.api_chats)
+            headers = {"X-Init-Data": _init_data(BOT_TOKEN, {"id": 43}, int(time.time()))}
+            async with TestClient(TestServer(app), headers=headers) as client:
+                async def search(**params):
+                    response = await client.get("/api/search", params={"q": "адрес", **params})
+                    assert response.status == 200
+                    return await response.json()
+
+                page = await search()
+                assert page == {"results": [], "partial": True, "next_before": 4}
+                for expected in (3, 2, 1):
+                    page = await search(before=page["next_before"])
+                    assert [r["id"] for r in page["results"]] == [expected]
+                assert page["next_before"] is None
+                assert not page["partial"]
+                page = await search(chat_id=10, before=3)
+                assert [(r["id"], r["chat_name"]) for r in page["results"]] == [(1, "Чат")]
+                assert page["next_before"] is None
+
+                response = await client.get("/api/chats")
+                assert response.status == 200
+                data = await response.json()
+                chats = {c["id"]: c for c in data["chats"]}
+                assert chats.keys() == {10, 20}
+                assert chats[10]["last"]["text"] == "последнее сообщение"
+                assert chats[10]["deleted"] == 1
+                assert chats[20]["last"] is None
+                response = await client.get("/api/chats", params={"stamp": data["stamp"]})
+                assert await response.json() == {"same": True, "stamp": data["stamp"]}
         finally:
             await engine.dispose()
     asyncio.run(run())

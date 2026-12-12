@@ -60,7 +60,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/me":
                 data = ME
             elif path == "/api/chats":
-                data = {"chats": CHATS, "stamp": "preview"}
+                data = {"same": True, "stamp": "preview"} if query.get("stamp") == ["preview"] else {
+                    "chats": CHATS, "stamp": "preview",
+                }
             elif path == "/api/messages":
                 data = {"messages": MESSAGES, "more": False, "stamp": "preview"}
             elif path == "/api/important":
@@ -69,9 +71,15 @@ class Handler(BaseHTTPRequestHandler):
                 data = {"items": ["Я знаю хорошую кофейню", MESSAGES[2]["text"]]}
             elif path == "/api/search":
                 needle = query.get("q", [""])[0].lower()
+                before = int(query.get("before", [len(MESSAGES) + 1])[0])
+                chat_id = int(query.get("chat_id", [1])[0])
+                # Маленькие порции для проверки перехода к старым сообщениям на демо-данных.
+                rows = [m for m in reversed(MESSAGES) if chat_id == 1 and m["id"] < before]
+                next_before = rows[2]["id"] if len(rows) > 3 else None
                 data = {"results": [{**m, "chat_id": 1, "chat_name": "Анна Волкова", "snippet": m["text"],
                                      "hl": m["text"].lower().find(needle), "hl_len": len(needle)}
-                                    for m in MESSAGES if needle in m["text"].lower()], "partial": False}
+                                    for m in rows[:3] if needle in m["text"].lower()],
+                        "partial": next_before is not None, "next_before": next_before}
             else:
                 self.send_error(404)
                 return

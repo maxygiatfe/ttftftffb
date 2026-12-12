@@ -344,16 +344,11 @@
   };
 
   function snipNode(r) {
-    const t = r.snippet || "", a = Math.max(0, r.hl), b = Math.min(t.length, a + r.hl_len);
-    return h("div", { class: "snip" }, t.slice(0, a), h("mark", {}, t.slice(a, b)), t.slice(b));
+    const t = Array.from(r.snippet || ""), a = Math.max(0, r.hl), b = Math.min(t.length, a + r.hl_len);
+    return h("div", { class: "snip" }, t.slice(0, a).join(""), h("mark", {}, t.slice(a, b).join("")), t.slice(b).join(""));
   }
 
   function renderResults(box, data, withChat, onPick) {
-    box.replaceChildren();
-    if (!data.results.length) {
-      box.append(emptyBox("Ничего не найдено", data.partial ? "Искали по последним сообщениям. Уточните запрос." : "Попробуйте другое слово."));
-      return;
-    }
     data.results.forEach((r, i) => {
       const kids = [];
       if (withChat) { const av = h("div", { class: "avatar" }); paint(av, r.chat_name); avatarPhoto(av, r.chat_id); kids.push(av); }
@@ -367,7 +362,33 @@
       item.style.animationDelay = Math.min(i, 10) * 25 + "ms";
       box.append(item);
     });
-    if (data.partial) box.append(h("div", { class: "hint-line" }, "Просмотрены последние сообщения. Уточните запрос, чтобы найти более старые."));
+  }
+
+  function searchHistory(box, params, isCurrent, onPick) {
+    const results = h("div"), footer = h("div");
+    box.replaceChildren(results, footer);
+
+    async function load(before) {
+      if (!isCurrent()) return;
+      footer.replaceChildren(h("div", { class: "hint-line" }, "Ищу…"));
+      try {
+        const data = await api("/api/search", { ...params, before });
+        if (!isCurrent()) return;
+        if (data.results.length && !params.chat_id) recent.add(params.q);
+        renderResults(results, data, params.chat_id == null, (r) => { if (isCurrent()) onPick(r); });
+        footer.replaceChildren();
+        if (data.next_before != null) {
+          if (!data.results.length) footer.append(h("div", { class: "hint-line" }, "В этой части архива совпадений нет."));
+          footer.append(h("button", { class: "cta", onclick: () => load(data.next_before) }, "Искать дальше"));
+        } else if (!results.childElementCount) {
+          footer.append(emptyBox("Ничего не найдено", "Попробуйте другое слово."));
+        }
+      } catch (e) {
+        if (isCurrent()) failBox(footer, () => load(before));
+      }
+    }
+
+    load(null);
   }
 
   function renderRecent() {
@@ -382,19 +403,12 @@
     box.append(h("div", { class: "chips" }, list.map((q) => h("button", { class: "chip", onclick: () => { $("#gq").value = q; runGlobalSearch(); } }, q))));
   }
 
-  async function runGlobalSearch() {
+  function runGlobalSearch() {
     const q = $("#gq").value.trim(), box = $("#gres");
     const token = ++state.gToken;
     if (q.length < 2) return renderRecent();
-    box.replaceChildren(h("div", { class: "hint-line" }, "Ищу…"));
-    try {
-      const data = await api("/api/search", { q });
-      if (token !== state.gToken) return;
-      if (data.results.length) recent.add(q);
-      renderResults(box, data, true, (r) => openChatById(r.chat_id, r.chat_name, r.id));
-    } catch (e) {
-      if (token === state.gToken) failBox(box, runGlobalSearch);
-    }
+    searchHistory(box, { q }, () => token === state.gToken,
+      (r) => openChatById(r.chat_id, r.chat_name, r.id));
   }
   const globalSearchSoon = debounce(runGlobalSearch, 350);
   $("#gq").addEventListener("input", () => { state.gToken++; globalSearchSoon(); });
@@ -735,19 +749,13 @@
   $("#c-find").addEventListener("click", () => { buzz(); $("#c-search").classList.contains("on") ? closeChatSearch() : openChatSearch(); });
   $("#cq-x").addEventListener("click", closeChatSearch);
 
-  async function runChatSearch() {
+  function runChatSearch() {
     const q = $("#cq").value.trim(), pane = $("#c-results");
     const token = ++state.cToken;
     if (q.length < 2 || !state.cur) { pane.classList.remove("on"); return; }
     pane.classList.add("on");
-    pane.replaceChildren(h("div", { class: "hint-line" }, "Ищу…"));
-    try {
-      const data = await api("/api/search", { q, chat_id: state.cur.id });
-      if (token !== state.cToken) return;
-      renderResults(pane, data, false, (r) => { closeChatSearch(); jumpTo(r.id); });
-    } catch (e) {
-      if (token === state.cToken) failBox(pane, runChatSearch);
-    }
+    searchHistory(pane, { q, chat_id: state.cur.id }, () => token === state.cToken,
+      (r) => { closeChatSearch(); jumpTo(r.id); });
   }
   const chatSearchSoon = debounce(runChatSearch, 350);
   $("#cq").addEventListener("input", () => { state.cToken++; chatSearchSoon(); });

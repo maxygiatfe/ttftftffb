@@ -104,6 +104,7 @@ class SavedMessage(Base):
         UniqueConstraint("owner_id", "chat_id", "message_id", name="uq_saved_msg"),
         Index("ix_saved_owner_chat_date", "owner_id", "chat_id", "date"),
         Index("ix_saved_owner_chat_id", "owner_id", "chat_id", "id"),  # пагинация по id
+        Index("ix_saved_owner_id", "owner_id", "id"),  # поиск по всем чатам владельца
         Index("ix_saved_date", "date"),  # очистка по сроку хранения
     )
 
@@ -262,6 +263,7 @@ def _add_missing_columns(sync_conn) -> None:
 _WIDEN = [("business_chats", "name"), ("business_chats", "username"), ("saved_messages", "sender_name")]
 _INDEXES = [
     "CREATE INDEX IF NOT EXISTS ix_saved_owner_chat_id ON saved_messages (owner_id, chat_id, id)",
+    "CREATE INDEX IF NOT EXISTS ix_saved_owner_id ON saved_messages (owner_id, id)",
     "CREATE INDEX IF NOT EXISTS ix_saved_date ON saved_messages (date)",
 ]
 
@@ -289,7 +291,8 @@ async def init_db() -> None:
         await conn.run_sync(_add_missing_columns)
         await conn.run_sync(_widen_columns)
         await conn.run_sync(_ensure_indexes)
-        await conn.execute(update(User).values(autoreply_on=False, ai_on=False))
+        await conn.execute(update(User).where(User.autoreply_on.is_(True) | User.ai_on.is_(True))
+                           .values(autoreply_on=False, ai_on=False))
 
 
 async def touch_user(s, tg_user, ref: int | None = None) -> User:
