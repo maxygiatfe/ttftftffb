@@ -73,17 +73,17 @@ def guide_kb():
 
 def main_kb(u):
     chats = (
-        btn("Мои чаты", web_app=WebAppInfo(url=WEBAPP_URL), icon="CHATS")
+        btn("Мои чаты", web_app=WebAppInfo(url=WEBAPP_URL), style="primary", icon="CHATS")
         if WEBAPP_URL
-        else btn("Мои чаты", cb="chats", icon="CHATS")
+        else btn("Мои чаты", cb="chats", style="primary", icon="CHATS")
     )
 
     return kb([
         [chats],
-        [btn("Мой профиль", cb="menu:profile", icon="PROFILE"), btn("Мой статус", cb="menu:status", icon="STATUS")],
-        [btn("Ещё", cb="menu:more", icon="COMMANDS")],
-        [btn("Тот самый Премиум", cb="premium:menu", icon="PREMIUM")],
-        [btn("Пригласить друзей", cb="menu:ref", icon="PROMO"), btn("Поддержка", cb="menu:support", icon="TOOLS")],
+        [btn("Мой профиль", cb="menu:profile", style="primary", icon="PROFILE"), btn("Мой статус", cb="menu:status", style="primary", icon="STATUS")],
+        [btn("Ещё", cb="menu:more", style="primary", icon="COMMANDS")],
+        [btn("Тот самый Премиум", cb="premium:menu", style="primary", icon="PREMIUM")],
+        [btn("Пригласить друзей", cb="menu:ref", style="primary", icon="PROMO"), btn("Поддержка", cb="menu:support", style="primary", icon="TOOLS")],
     ])
 
 
