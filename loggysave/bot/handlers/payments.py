@@ -36,7 +36,7 @@ def method_kb(plan: str, pct: int = 0):
                 continue  # крипта уже есть через CryptoBot
             rows.append([k.btn(f"{_METHOD_BTN[m]} · {rub_price(plan, pct)} ₽", cb=f"pay:rolly:{plan}:{m}",
                                style="primary", icon="CARD", fallback="💳")])
-    rows.append([k.btn(f"Telegram Stars · {stars_price(plan, pct)} ⭐", cb=f"pay:stars:{plan}", style="primary", icon="STARS")])
+    rows.append([k.btn(f"Telegram Stars · {stars_price(plan, pct)}", cb=f"pay:stars:{plan}", style="primary", icon="STARS")])
     if CRYPTO_TOKEN:
         rows.append([k.btn(f"Криптовалюта · ${usd_price(plan, pct):.2f}", cb=f"pay:crypto:{plan}", style="primary",
                            icon="CRYPTO", fallback="💎")])

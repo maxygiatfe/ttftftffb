@@ -16,6 +16,7 @@ from .db import Session, User, engine, init_db
 from .handlers import admin, business, features, messages, payments, user
 from .maintenance import media_cache_step, retention_step, supervised
 from .media import load_file_ids
+from .emoji import te
 from .shop import crypto_watcher, rollypay_watcher, seed_promos
 from .web import start_web
 
@@ -76,7 +77,7 @@ async def main() -> None:
         # SQLite на Railway стирается при каждом деплое: пользователи «забывают» подключение
         for admin_id in ADMIN_IDS:
             try:
-                await bot.send_message(admin_id, "⚠️ Бот работает на SQLite: данные пропадут при деплое. Добавь PostgreSQL в Railway и привяжи DATABASE_URL.")
+                await bot.send_message(admin_id, f"{te('WARN', '⚠️')} Бот работает на SQLite: данные пропадут при деплое. Добавь PostgreSQL в Railway и привяжи DATABASE_URL.")
             except Exception:
                 pass
     background = [  # храним ссылки, иначе сборщик мусора может убить задачи

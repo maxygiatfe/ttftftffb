@@ -277,7 +277,9 @@ async def ai_respond(bot: Bot, chat_id: int, conn_id: str, job: dict) -> None:
         text = await ai.generate(job["name"], job["prompt"], history)
         if not text:
             return await _ai_release(job["log_id"])
-        sent = await safe_send(lambda: bot.send_message(chat_id, html.escape(AI_REPLY_PREFIX + text), business_connection_id=conn_id))
+        from ..emoji import premium_service_text
+        prefix = premium_service_text(html.escape(AI_REPLY_PREFIX))
+        sent = await safe_send(lambda: bot.send_message(chat_id, prefix + html.escape(text), business_connection_id=conn_id))
         if sent is None:
             return await _ai_release(job["log_id"])
         async with Session() as s:

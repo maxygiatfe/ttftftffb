@@ -18,6 +18,22 @@ from bot.db import Base, Payment, SavedMessage, User, now
 from test_core import _init_data
 
 
+def test_service_emojis_use_existing_premium_ids():
+    from bot.emoji import E, premium_service_text, te
+    for symbol, name in [("⚠️", "WARN"), ("💰", "STARS"), ("⭐", "STARS"), ("🤖", "AI")]:
+        assert E[name]
+        assert premium_service_text(symbol) == te(name, symbol)
+    ready = te("WARN", "⚠️")
+    assert premium_service_text(ready) == ready
+
+
+def test_payment_buttons_have_no_plain_stars():
+    from bot.handlers.payments import method_kb
+    for row in method_kb("month").inline_keyboard:
+        for button in row:
+            assert "⭐" not in button.text
+
+
 def test_invalid_encryption_key_stops_startup(monkeypatch):
     with monkeypatch.context() as env:
         env.setenv("ENCRYPT_KEY", "invalid")

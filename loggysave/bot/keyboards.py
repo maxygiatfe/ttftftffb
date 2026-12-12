@@ -104,7 +104,7 @@ def premium_kb(origin: str, pct: int = 0, trial_days: int = 0):
     if trial_days:
         rows.append([btn(f"Попробовать бесплатно: {trial_days} дн.", cb="trial:start", style="success", icon="PREMIUM")])
     for r in price_rows(pct):
-        label = f"{r['title']} · {r['rub']} ₽ · {r['stars']} ⭐" + (f" (−{pct}%)" if pct else "")
+        label = f"{r['title']} · {r['rub']} ₽ · {r['stars']} Stars" + (f" (−{pct}%)" if pct else "")
         rows.append([btn(label, cb=f"buy:{r['code']}", style="primary", icon="CARD", fallback="💳")])
     rows.append([btn("Промокод", cb="promo", icon="PROMO")])
     rows.extend(docs_rows())

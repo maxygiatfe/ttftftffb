@@ -54,3 +54,11 @@ def te(name: str, fallback: str) -> str:
     if not eid:  # ID ещё не задан: обычный эмодзи
         return fallback
     return f'<tg-emoji emoji-id="{eid}">{fallback}</tg-emoji>'
+
+
+def premium_service_text(text: str) -> str:
+    """Заменяет служебные эмодзи, не трогая уже готовые tg-emoji."""
+    import re
+    mapping = {"⚠": "WARN", "💰": "STARS", "⭐": "STARS", "🤖": "AI"}
+    pattern = r'(<tg-emoji\b[^>]*>.*?</tg-emoji>)|([⚠💰⭐🤖]\ufe0f?)'
+    return re.sub(pattern, lambda m: m[1] if m[1] else te(mapping[m[2][0]], m[2]), text, flags=re.DOTALL)

@@ -10,6 +10,7 @@ from sqlalchemy import delete, func, or_, select
 from .config import (ADMIN_IDS, MEDIA_CACHE, MEDIA_CACHE_MAX_MB, MEDIA_CACHE_TTL_HOURS, RETENTION_DAYS_FREE,
                      RETENTION_DAYS_PREMIUM)
 from .db import AiLog, Bookmark, MessageVersion, SavedMessage, Session, User, now
+from .emoji import premium_service_text
 
 log = logging.getLogger(__name__)
 _last_alert: dict[str, float] = {}
@@ -23,7 +24,7 @@ async def alert_admins(bot: Bot, key: str, text: str, cooldown: int = 3600) -> N
     _last_alert[key] = t
     for admin_id in ADMIN_IDS:
         try:
-            await bot.send_message(admin_id, text)
+            await bot.send_message(admin_id, premium_service_text(text))
         except Exception:
             pass
 

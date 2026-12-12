@@ -178,13 +178,13 @@ async def activate(bot: Bot, payment_id: int) -> bool:
         )
     except Exception:
         log.exception("не удалось отправить подтверждение оплаты")
-    amount = (f"{int(p.amount)} ⭐" if p.method == "stars"
+    amount = (f"{int(p.amount)} {te('STARS', '⭐')}" if p.method == "stars"
               else f"{p.amount:.0f} ₽" if p.currency == "RUB" else f"${p.amount:.2f}")
     for admin_id in ADMIN_IDS:
         try:
-            await bot.send_message(admin_id, f"💰 Оплата: {p.user_id} · {title} · {amount} ({p.method})"
+            await bot.send_message(admin_id, f"{te('STARS', '💰')} Оплата: {p.user_id} · {title} · {amount} ({p.method})"
                                    + (f" · промо {p.promo_code}" if p.promo_code else "")
-                                   + ("\n⚠️ Промокод уже был использован или лимит исчерпан: скидка прошла повторно." if promo_problem else ""))
+                                    + (f"\n{te('WARN', '⚠️')} Промокод уже был использован или лимит исчерпан: скидка прошла повторно." if promo_problem else ""))
         except Exception:
             pass
     return True
