@@ -124,6 +124,64 @@
   const chatTitle = (c) => c.name || (c.username ? "@" + c.username : "Без имени");
   const num = (n) => new Intl.NumberFormat("ru-RU").format(n || 0);
 
+  // Ленивая очередь: не создаём сотни запросов к Telegram при открытии списка.
+  const avatarCache = new Map();
+  const avatarQueue = [];
+  let avatarActive = 0;
+  function avatarPhoto(el, id) {
+    if (!id) return;
+    el.dataset.avatarId = String(id);
+    const attach = (url) => {
+      if (!url || !el.isConnected || el.dataset.avatarId !== String(id)) return;
+      const img = h("img", { src: url, alt: "", class: "avatar-photo" });
+      img.onload = () => el.classList.add("has-photo");
+      el.append(img);
+    };
+    avatarObserver.observe(el);
+    el._loadPhoto = () => {
+      if (!avatarCache.has(id)) {
+        avatarCache.set(id, new Promise((resolve) => { avatarQueue.push({ id, resolve }); drainAvatars(); }));
+      }
+      avatarCache.get(id).then(attach);
+    };
+  }
+  const avatarObserver = new IntersectionObserver((entries) => entries.forEach(({ target, isIntersecting }) => {
+    if (isIntersecting) { avatarObserver.unobserve(target); target._loadPhoto?.(); }
+  }), { rootMargin: "60px" });
+  function drainAvatars() {
+    while (avatarActive < 3 && avatarQueue.length) {
+      const { id, resolve } = avatarQueue.shift();
+      avatarActive++;
+      (async () => {
+        let url = null;
+        try {
+          const r = await fetch("/api/avatar?chat_id=" + encodeURIComponent(id), {
+            headers: { "X-Init-Data": AUTH }, signal: AbortSignal.timeout(15000),
+          });
+          if (r.ok && r.headers.get("Content-Type")?.startsWith("image/")) url = URL.createObjectURL(await r.blob());
+        } catch (e) {}
+        resolve(url);
+        avatarActive--;
+        drainAvatars();
+      })();
+    }
+  }
+
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  document.addEventListener("pointerdown", (event) => {
+    const button = event.target.closest("button");
+    if (!button || button.disabled || reduceMotion.matches) return;
+    const bounds = button.getBoundingClientRect();
+    button.style.setProperty("--press-x", `${event.clientX - bounds.left}px`);
+    button.style.setProperty("--press-y", `${event.clientY - bounds.top}px`);
+    button.classList.remove("glass-press");
+    void button.offsetWidth;
+    button.classList.add("glass-press");
+  }, { passive: true });
+  document.addEventListener("animationend", (event) => {
+    if (event.animationName === "glassRipple") event.target.classList.remove("glass-press");
+  });
+
   function skeleton(box, n) {
     box.replaceChildren(...Array.from({ length: n || 6 }, () => h("div", { class: "item sk" },
       h("div", { class: "avatar" }),
@@ -225,6 +283,7 @@
     items.forEach((c, i) => {
       const av = h("div", { class: "avatar" });
       paint(av, c.name || c.username);
+      avatarPhoto(av, c.id);
       const last = c.last;
       const prev = h("div", { class: "prev" + (last && last.deleted ? " del" : "") },
         last && last.out ? h("span", { class: "you" }, "Вы: ") : null,
@@ -297,7 +356,7 @@
     }
     data.results.forEach((r, i) => {
       const kids = [];
-      if (withChat) { const av = h("div", { class: "avatar" }); paint(av, r.chat_name); kids.push(av); }
+      if (withChat) { const av = h("div", { class: "avatar" }); paint(av, r.chat_name); avatarPhoto(av, r.chat_id); kids.push(av); }
       kids.push(h("div", { class: "mid" },
         h("div", { class: "row" },
           h("span", { class: "name" }, withChat ? r.chat_name : (r.out ? "Вы" : "Собеседник")),
@@ -372,6 +431,7 @@
       data.items.forEach((m, i) => {
         const av = h("div", { class: "avatar" });
         paint(av, m.chat_name);
+        avatarPhoto(av, m.chat_id);
         const text = m.text || TYPE[m.type] || "Сообщение";
         const star = h("button", { class: "mini-btn", "aria-label": "Убрать из важных", onclick: async (e) => {
           e.stopPropagation();
@@ -425,6 +485,7 @@
     const me = state.me, box = $("#prof");
     const av = h("div", { class: "avatar" });
     paint(av, me.name || me.username || "?");
+    avatarPhoto(av, me.id);
     const status = me.premium
       ? h("span", { class: "pill ok" }, me.forever ? "Premium навсегда" : "Premium до " + fmtDate(me.until))
       : h("span", { class: "pill no" }, "Premium не активен");
@@ -601,6 +662,7 @@
     state.stamp = null;
     state.detached = !!jumpId;
     paint($("#c-av"), c.name || c.username);
+    avatarPhoto($("#c-av"), c.id);
     $("#c-name").textContent = chatTitle(c);
     $("#c-sub").textContent = c.username ? "@" + c.username : "Сохранённая переписка";
     closeChatSearch();

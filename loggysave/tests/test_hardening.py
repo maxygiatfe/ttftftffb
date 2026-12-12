@@ -113,6 +113,7 @@ def test_api_and_file_access_and_downloads(tmp_path, monkeypatch):
             app = aio_web.Application(middlewares=[web.auth_mw])
             app["bot"] = bot
             app.router.add_get("/api/me", web.api_me)
+            app.router.add_get("/api/avatar", web.api_avatar)
             app.router.add_post("/api/settings", web.api_settings)
             app.router.add_get("/f/{pk}/{exp}/{sig}", web.serve_file)
             async with TestClient(TestServer(app)) as client:
@@ -124,6 +125,9 @@ def test_api_and_file_access_and_downloads(tmp_path, monkeypatch):
                 assert (await response.json())["error"] == "banned"
                 response = await client.get("/api/me")
                 assert response.status == 401
+                assert (await client.get("/api/avatar?chat_id=43")).status == 401
+                assert (await client.get("/api/avatar?chat_id=999", headers=headers(43))).status == 404
+                assert (await client.get("/api/avatar", headers=headers(42))).status == 403
                 response = await client.get("/api/me", headers=headers(43))
                 assert response.status == 200
                 assert response.headers["Cache-Control"] == "no-store"

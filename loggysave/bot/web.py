@@ -7,6 +7,8 @@ import logging
 import time
 import uuid
 from collections import deque
+from collections import OrderedDict
+from io import BytesIO
 from urllib.parse import parse_qsl
 
 from aiogram import Bot
@@ -459,6 +461,57 @@ async def api_history(request: web.Request):
 
 _download_locks = [asyncio.Lock() for _ in range(128)]
 
+# Только в памяти: фотографии профиля не попадают в публичную статику.
+_avatars = OrderedDict()
+_avatar_slots = asyncio.Semaphore(4)
+_avatar_locks = [asyncio.Lock() for _ in range(64)]
+
+
+async def api_avatar(request: web.Request):
+    uid = request["uid"]
+    cid = qint(request.query, "chat_id", uid)
+    async with Session() as s:
+        owner = await s.get(User, uid)
+        if owner is None or owner.banned:
+            return web.Response(status=403)
+        if cid != uid:
+            if not owner.is_premium:
+                return locked()
+            if await s.get(BusinessChat, (uid, cid)) is None:
+                return web.Response(status=404)
+    key = (uid, cid)
+    async with _avatar_locks[cid % len(_avatar_locks)]:
+        cached = _avatars.get(key)
+        if cached and time.monotonic() < cached[0]:
+            _avatars.move_to_end(key)
+            image = cached[1]
+        else:
+            image = None
+            try:
+                async with _avatar_slots:
+                    async with asyncio.timeout(12):
+                        bot = request.app["bot"]
+                        if cid > 0:
+                            photos = await bot.get_user_profile_photos(cid, limit=1)
+                            file_id = photos.photos[0][0].file_id if photos.photos else None
+                        else:
+                            chat = await bot.get_chat(cid)
+                            file_id = chat.photo.small_file_id if chat.photo else None
+                        if file_id:
+                            buffer = BytesIO()
+                            await bot.download(file_id, destination=buffer)
+                            if buffer.tell() <= 256 * 1024:
+                                image = buffer.getvalue()
+            except Exception:
+                log.debug("Фото профиля недоступно для чата %s", cid)
+            _avatars[key] = (time.monotonic() + (1800 if image else 300), image)
+            _avatars.move_to_end(key)
+            while len(_avatars) > 128:
+                _avatars.popitem(last=False)
+    if not image:
+        return web.Response(status=404)
+    return web.Response(body=image, content_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+
 
 async def serve_file(request: web.Request):
     """Файл по подписанной ссылке /f/<id сообщения>/<срок>/<подпись>."""
@@ -541,6 +594,7 @@ async def start_web(bot: Bot) -> web.AppRunner:
     app.router.add_get("/healthz", health)
     app.router.add_post("/webhooks/rollypay", rollypay_webhook)
     app.router.add_get("/api/me", api_me)
+    app.router.add_get("/api/avatar", api_avatar)
     app.router.add_post("/api/trial", api_trial)
     app.router.add_post("/api/settings", api_settings)
     app.router.add_get("/api/search", api_search)

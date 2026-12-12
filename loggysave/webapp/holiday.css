@@ -73,3 +73,31 @@ body::after{display:block;z-index:0;background:linear-gradient(180deg,#160d2320,
 @media(min-width:700px){#app{width:560px;border-color:#ffffff0b}body::before{background-size:cover;background-position:center}#snow{left:50%;width:560px;transform:translateX(-50%)}.bar{padding-left:24px;padding-right:24px}.garland{margin-left:-24px;margin-right:-24px}#list,#gres,#imp{padding-left:14px;padding-right:14px}.lockcard{margin-left:auto;margin-right:auto}#sheet{left:20px;right:20px}}
 @media(max-width:360px){.bar{padding-left:15px;padding-right:15px}.garland{margin-left:-15px;margin-right:-15px}.bar h1{font-size:28px}.eyebrow{font-size:8px;letter-spacing:1.7px}.eyebrow span{font-size:9px}.card{padding:15px;margin-left:10px;margin-right:10px}.name{font-size:13px}.item{padding:13px 10px;gap:10px}.badge{padding:4px 5px}.avatar{width:43px;height:43px}.message-filters{gap:5px}.message-filters .filter{padding:7px 9px;font-size:10px}}
 @media(prefers-reduced-motion:reduce){.empty-art,.hero{animation:none}}
+
+/* Liquid glass: преломляющие блики без тяжёлого SVG-фильтра на весь экран. */
+:root{--ease:cubic-bezier(.22,1,.36,1)}
+.bar,#tabbar,#sheet{backdrop-filter:blur(26px) saturate(155%);-webkit-backdrop-filter:blur(26px) saturate(155%)}
+.card,.item{background:linear-gradient(135deg,#ffffff0a,transparent 45%),linear-gradient(115deg,#352242d9,#21152ddd);border-color:#ffffff1b;box-shadow:inset 0 1px 0 #ffffff16,inset 0 -1px 0 #ffffff04,0 8px 24px #10071926;backdrop-filter:blur(14px) saturate(125%);-webkit-backdrop-filter:blur(14px) saturate(125%)}
+.profile-hero{background:radial-gradient(ellipse at 100% 0,#ffe0a32b,transparent 65%),linear-gradient(135deg,#49304bdc,#21142fe8);border-color:#ffe5b635}
+#tabbar{background:linear-gradient(120deg,#ffffff0d,transparent 55%),linear-gradient(140deg,#392744db,#21142ee8);border-color:#ffffff26;box-shadow:inset 0 1px 0 #ffffff2b,inset 1px 0 0 #ffffff0d,0 10px 35px #10071966}
+.tabbtn{transition:color .22s,background .3s,transform .4s var(--ease);position:relative;overflow:hidden}
+.tabbtn.on{background:linear-gradient(145deg,#ffedba20,#ffffff05);box-shadow:inset 0 1px 0 #ffedba26,inset 0 0 0 1px #ffedba0b}
+.tabbtn.on svg{animation:tabSpring .5s var(--ease)}
+.tabbtn:active{transform:scale(.9)}
+.view.tab{transition:opacity .25s ease,transform .4s var(--ease)}
+.overlay{transition:transform .48s var(--ease)}
+.item{animation-name:glassRise;animation-duration:.45s}
+.card{animation:glassRise .45s var(--ease) both}.card:nth-child(2){animation-delay:35ms}.card:nth-child(3){animation-delay:65ms}.card:nth-child(4){animation-delay:95ms}
+.item,.cta,.filter,.round-btn,.mini-btn,.act,.switch{transition:transform .3s var(--ease),background .22s,border-color .22s,box-shadow .22s;position:relative;overflow:hidden}
+.cta:active,.filter:active,.round-btn:active,.mini-btn:active{transform:scale(.96)}
+.filter.on{box-shadow:inset 0 1px 0 #fff2ca25,0 3px 12px #00000012}
+.switch::after{transition:transform .38s cubic-bezier(.34,1.56,.64,1)}
+.avatar{position:relative;overflow:hidden}
+.avatar-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .3s;pointer-events:none}
+.avatar.has-photo .avatar-photo{opacity:1}
+.glass-press::after{content:"";position:absolute;pointer-events:none;left:var(--press-x);top:var(--press-y);width:170px;height:170px;border-radius:50%;background:radial-gradient(circle,#fff8df29,transparent 65%);animation:glassRipple .65s ease-out both}
+@keyframes glassRipple{from{transform:translate(-50%,-50%) scale(.1);opacity:1}to{transform:translate(-50%,-50%) scale(2.3);opacity:0}}
+@keyframes glassRise{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes tabSpring{0%{transform:scale(.8) translateY(2px)}55%{transform:scale(1.12) translateY(-2px)}100%{transform:none}}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.card,.item,#tabbar,#sheet,.bar{background:#291b38f5}}
+@media(prefers-reduced-motion:reduce){.card,.item,.tabbtn.on svg,.glass-press::after{animation:none!important}.avatar-photo{transition:none}.card{opacity:1;transform:none}}
