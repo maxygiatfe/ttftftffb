@@ -3,7 +3,7 @@
   if (tg) {
     tg.ready();
     tg.expand();
-    try { tg.setHeaderColor("#160e2a"); tg.setBackgroundColor("#120c20"); } catch (e) {}
+    try { tg.setHeaderColor("#190f28"); tg.setBackgroundColor("#190f28"); } catch (e) {}
     try { tg.disableVerticalSwipes(); } catch (e) {}  // чтобы скролл чата не сворачивал мини-апп
   }
   const buzz = (k) => { try { tg && tg.HapticFeedback.impactOccurred(k || "light"); } catch (e) {} };
@@ -11,6 +11,20 @@
   const AUTH = (tg && tg.initData) || "";
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
+  function icon(name) {
+    const paths = {
+      archive: "M4 8h16v12H4z M3 4h18v4H3z M9 12h6",
+      search: "M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
+      shield: "M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M8 12l3 3 5-6",
+    };
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", paths[name] || paths.archive);
+    svg.append(path);
+    return svg;
+  }
 
   function h(tag, props, ...kids) {
     const el = document.createElement(tag);
@@ -30,7 +44,11 @@
     for (const [k, v] of Object.entries(params || {})) if (v != null) url.searchParams.set(k, v);
     const headers = { "X-Init-Data": AUTH };
     if (body) headers["Content-Type"] = "application/json";
-    const r = await fetch(url, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    let r;
+    try { r = await fetch(url, { method: body ? "POST" : "GET", headers, signal: controller.signal, body: body ? JSON.stringify(body) : undefined }); }
+    finally { clearTimeout(timeout); }
     if (!r.ok) {
       let data = null;
       try { data = await r.json(); } catch (e) {}
@@ -75,7 +93,7 @@
   function paint(el, name) {
     let x = 0;
     for (const c of name || "?") x = (x * 31 + c.charCodeAt(0)) % 360;
-    el.style.background = `linear-gradient(135deg,hsl(${x} 65% 55%),hsl(${(x + 40) % 360} 65% 42%))`;
+    el.style.background = `linear-gradient(145deg,hsl(${x} 24% 36%),hsl(${(x + 25) % 360} 25% 25%))`;
     el.textContent = initials(name);
   }
   const sameDay = (a, b) => a.toDateString() === b.toDateString();
@@ -113,7 +131,8 @@
   }
   function emptyBox(title, text, img) {
     return h("div", { class: "empty" },
-      h("img", { src: "/static/img/" + (img || "grinch.webp"), alt: "" }), h("b", {}, title), text ? h("p", {}, text) : null);
+      h("img", { class: "empty-art", src: "/static/img/" + (img || "grinch.webp"), alt: "" }),
+      h("b", {}, title), text ? h("p", {}, text) : null);
   }
   function failBox(box, retry) {
     box.replaceChildren(h("div", { class: "empty" }, h("b", {}, "Не удалось загрузить"),
@@ -125,7 +144,7 @@
     bot: "LoggySavebot", me: null, tab: "chats",
     chats: [], chatsLoaded: false, chatsStamp: null,
     cur: null, msgs: [], more: false, stamp: null, detached: false, timer: null,
-    gToken: 0, cToken: 0,
+    gToken: 0, cToken: 0, chatFilter: "all", messageFilter: "all", olderLoading: false, polling: false,
   };
 
   function lockCard(box, what) {
@@ -160,6 +179,8 @@
     state.tab = name;
     $$(".tab").forEach((el) => el.classList.toggle("on", el.dataset.tab === name));
     $$(".tabbtn").forEach((b) => b.classList.toggle("on", b.dataset.go === name));
+    $$(".tab").forEach((el) => { el.inert = el.dataset.tab !== name; });
+    $$(".tabbtn").forEach((b) => b.setAttribute("aria-current", b.dataset.go === name ? "page" : "false"));
     if (!silent) buzz();
     SHOW[name]();
   }
@@ -191,9 +212,11 @@
     const q = $("#q").value.trim().toLowerCase();
     const box = $("#list");
     box.replaceChildren();
-    const items = state.chats.filter((c) => !q || (c.name || "").toLowerCase().includes(q) || (c.username || "").toLowerCase().includes(q));
+    $("#chat-count").textContent = state.chats.length;
+    const items = state.chats.filter((c) => (state.chatFilter !== "deleted" || c.deleted > 0)
+      && (!q || (c.name || "").toLowerCase().includes(q) || (c.username || "").toLowerCase().includes(q)));
     if (!items.length) {
-      box.append(q ? emptyBox("Ничего не найдено", "Попробуйте другое имя.")
+      box.append(state.chatFilter === "deleted" && !q ? emptyBox("Удалённых пока нет", "Здесь появятся чаты с сохранёнными удалёнными сообщениями.") : q ? emptyBox("Ничего не найдено", "Попробуйте другое имя.")
         : emptyBox("Пока нет переписок",
           state.me.connected ? "Бот подключён. Переписки появятся здесь, как только придёт первое сообщение."
             : "Подключите бота через «Автоматизация чатов» в настройках Telegram, и переписки появятся здесь."));
@@ -210,13 +233,23 @@
         av,
         h("div", { class: "mid" },
           h("div", { class: "row" }, h("span", { class: "name" }, chatTitle(c)), h("span", { class: "time" }, last ? timeLabel(last.date) : "")),
-          h("div", { class: "row" }, prev, c.deleted ? h("span", { class: "badge", title: "Удалённых сообщений" }, String(c.deleted)) : null)));
+          h("div", { class: "row" }, prev)),
+        c.deleted ? h("span", { class: "badge", title: "Сохранённые удалённые сообщения", "aria-label": `Удалено сообщений: ${c.deleted}` }, icon("archive"), String(c.deleted)) : null);
       item.style.animationDelay = animate ? Math.min(i, 12) * 35 + "ms" : "0ms";
       if (!animate) { item.style.animation = "none"; item.style.opacity = 1; item.style.transform = "none"; }
       box.append(item);
     });
   }
   $("#q").addEventListener("input", () => renderList(false));
+  $$("[data-filter]").forEach((button) => button.addEventListener("click", () => {
+    state.chatFilter = button.dataset.filter;
+    $$("[data-filter]").forEach((b) => {
+      b.classList.toggle("on", b === button);
+      b.setAttribute("aria-pressed", String(b === button));
+    });
+    buzz();
+    renderList(false);
+  }));
 
   async function loadChats(animate) {
     const data = await api("/api/chats");
@@ -229,10 +262,12 @@
   SHOW.chats = async () => {
     const box = $("#list"), field = $("#q").parentElement;
     if (!state.me.premium) {
+      $("#chat-filters").hidden = true;
       field.style.display = "none";
       return lockCard(box, "Переписки, удалённые и изменённые сообщения доступны с Premium.");
     }
     field.style.display = "";
+    $("#chat-filters").hidden = false;
     if (state.chatsLoaded) return renderList(false);
     skeleton(box);
     try { await loadChats(true); } catch (e) {
@@ -244,7 +279,7 @@
 
   // ───── вкладка «Поиск» ─────
   const recent = {
-    get() { try { return JSON.parse(localStorage.getItem("rq") || "[]"); } catch (e) { return []; } },
+    get() { try { const value = JSON.parse(localStorage.getItem("rq") || "[]"); return Array.isArray(value) ? value.filter((q) => typeof q === "string").slice(0, 8) : []; } catch (e) { return []; } },
     add(q) { try { localStorage.setItem("rq", JSON.stringify([q, ...this.get().filter((x) => x !== q)].slice(0, 8))); } catch (e) {} },
     clear() { try { localStorage.removeItem("rq"); } catch (e) {} },
   };
@@ -280,7 +315,7 @@
     const box = $("#gres"), list = recent.get();
     box.replaceChildren();
     if (!list.length) {
-      box.append(emptyBox("Поиск по сообщениям", "Найдёт текст в любом чате, в том числе в удалённых и изменённых сообщениях. От двух букв.", "peppermint.webp"));
+      box.append(emptyBox("Ничего не теряется", "Ищите по сохранённому тексту, даже если сообщение удалили. Введите хотя бы две буквы.", "peppermint.webp"));
       return;
     }
     box.append(h("div", { class: "chips-title" }, h("span", {}, "Недавние запросы"),
@@ -290,8 +325,8 @@
 
   async function runGlobalSearch() {
     const q = $("#gq").value.trim(), box = $("#gres");
-    if (q.length < 2) return renderRecent();
     const token = ++state.gToken;
+    if (q.length < 2) return renderRecent();
     box.replaceChildren(h("div", { class: "hint-line" }, "Ищу…"));
     try {
       const data = await api("/api/search", { q });
@@ -302,7 +337,8 @@
       if (token === state.gToken) failBox(box, runGlobalSearch);
     }
   }
-  $("#gq").addEventListener("input", debounce(runGlobalSearch, 350));
+  const globalSearchSoon = debounce(runGlobalSearch, 350);
+  $("#gq").addEventListener("input", () => { state.gToken++; globalSearchSoon(); });
 
   SHOW.search = () => {
     const box = $("#gres"), field = $("#gq").parentElement;
@@ -361,10 +397,12 @@
     const sw = h("button", { class: "switch" + (on ? " on" : ""), role: "switch", "aria-checked": String(!!on), "aria-label": title });
     if (disabled) sw.disabled = true;
     sw.addEventListener("click", async () => {
+      sw.disabled = true;
       const next = !sw.classList.contains("on");
       sw.classList.toggle("on", next);
       buzz();
       try { await onChange(next); } catch (e) { sw.classList.toggle("on", !next); }
+      finally { sw.disabled = false; sw.setAttribute("aria-checked", String(sw.classList.contains("on"))); }
     });
     return h("div", { class: "setrow" }, h("div", { class: "t" }, title, sub ? h("small", {}, sub) : null), sw);
   }
@@ -398,7 +436,12 @@
     if (!me.premium) head.push(h("button", { class: "cta", onclick: () => openBot("premium") }, "Получить Premium"));
     else if (!me.forever) head.push(h("button", { class: "cta ghost", onclick: () => openBot("premium") }, "Продлить Premium"));
     if (!me.connected) head.push(h("p", { class: "hint-line" }, "Бот ещё не подключён: Настройки Telegram → Автоматизация чатов."));
-    cards.push(h("div", { class: "card" }, head));
+    cards.push(h("div", { class: "card profile-hero" }, head));
+    cards.push(h("div", { class: "card connection-card" },
+      h("div", { class: "connection-symbol" }, icon("shield")),
+      h("div", {}, h("b", {}, me.connected ? "Бот подключён" : "Нужно подключение"),
+        h("p", {}, me.connected ? "Состояние подключения к Telegram. Права бота проверяются в настройках автоматизации."
+          : "Откройте настройки Telegram → Автоматизация чатов и подключите бота."))));
 
     if (me.premium && me.stats) {
       const st = me.stats;
@@ -424,17 +467,16 @@
       h("div", {}, ref.bonus_per_invite > 0
         ? `Когда приглашённый впервые оплатит Premium, вы получите +${ref.bonus_per_invite} дн.`
         : "Поделитесь ботом с друзьями."),
-      h("div", { class: "reflink" }, h("code", {}, ref.link),
-        h("button", { class: "mini-btn", onclick: async () => { toast((await copyText(ref.link)) ? "Ссылка скопирована" : "Не удалось скопировать"); buzz(); } }, "Копировать")),
+      h("div", { class: "reflink" },
+        h("button", { class: "cta ghost", onclick: async () => { toast((await copyText(ref.link)) ? "Ссылка скопирована" : "Не удалось скопировать"); buzz(); } }, "Скопировать ссылку")),
       h("button", { class: "cta green", onclick: () => {
         buzz();
         openLink("https://t.me/share/url?url=" + encodeURIComponent(ref.link) + "&text=" + encodeURIComponent(shareText));
       } }, "Поделиться"),
       h("div", { class: "hint-line" }, `Перешли: ${ref.invited} · Оплатили: ${ref.paid}` + (ref.bonus_per_invite > 0 ? ` · Начислено: ${ref.bonus_days} дн.` : ""))));
 
-    const snow = window.Snow;
     const info = [];
-    if (snow) info.push(switchRow("Снег", null, snow.isOn(), (v) => snow.set(v)));
+    if (window.Snow) info.push(switchRow("Снег на фоне", "Не перекрывает сообщения и кнопки", window.Snow.isOn(), (v) => window.Snow.set(v)));
     if (me.retention_days > 0) {
       info.push(h("p", { class: "hint-line" }, `Переписки хранятся ${me.retention_days} дн., затем удаляются. «Важные» остаются.`));
     }
@@ -453,6 +495,9 @@
 
   function setChatVisible(v) {
     chatView.classList.toggle("off-right", !v);
+    chatView.inert = !v;
+    $$(".tab").forEach((el) => { el.inert = v || el.dataset.tab !== state.tab; });
+    $("#tabbar").inert = v;
     $("#app").classList.toggle("in-chat", v);
     if (tg) { if (v) tg.BackButton.show(); else tg.BackButton.hide(); }
   }
@@ -475,7 +520,7 @@
     } else if (m.type === "voice" || m.type === "audio") {
       el = h("audio", { class: "media", src, controls: "", preload: "none" });
     } else {
-      return h("button", { class: "file", onclick: () => openLink(location.origin + src) }, "📎 Открыть файл");
+      return h("button", { class: "file", onclick: () => openLink(location.origin + src) }, "Открыть файл ↗");
     }
     el.addEventListener("error", () => fail(el));
     return el;
@@ -507,7 +552,13 @@
     thread.replaceChildren();
     if (state.more) thread.append(h("button", { class: "more", onclick: loadOlder }, "Показать ранние"));
     let day = null, prev = null;
-    for (const m of state.msgs) {
+    const visible = state.msgs.filter((m) => state.messageFilter === "all"
+      || (state.messageFilter === "deleted" && m.deleted)
+      || (state.messageFilter === "edited" && m.edited)
+      || (state.messageFilter === "media" && m.media));
+    if (state.messageFilter !== "all") thread.append(h("div", { class: "filter-note" }, "Фильтр по загруженным сообщениям. Ранние можно загрузить выше."));
+    if (!visible.length) thread.append(emptyBox("Пока нет сообщений", state.messageFilter === "all" ? "Сообщения появятся после сохранения." : "В загруженной части переписки нет совпадений."));
+    for (const m of visible) {
       const d = new Date(m.date);
       const newDay = !day || !sameDay(day, d);
       if (newDay) { day = d; thread.append(h("div", { class: "day" }, dayLabel(d))); }
@@ -544,12 +595,14 @@
   async function openChat(c, jumpId) {
     buzz();
     state.cur = c;
+    state.messageFilter = "all";
+    syncMessageFilters();
     state.msgs = [];
     state.stamp = null;
     state.detached = !!jumpId;
     paint($("#c-av"), c.name || c.username);
     $("#c-name").textContent = chatTitle(c);
-    $("#c-sub").textContent = c.username ? "@" + c.username : "";
+    $("#c-sub").textContent = c.username ? "@" + c.username : "Сохранённая переписка";
     closeChatSearch();
     skeleton(thread, 5);
     setChatVisible(true);
@@ -568,13 +621,17 @@
   }
 
   async function loadOlder() {
-    if (!state.msgs.length) return;
+    if (!state.msgs.length || state.olderLoading || !state.cur) return;
+    const cur = state.cur;
+    state.olderLoading = true;
     try {
-      const data = await api("/api/messages", { chat_id: state.cur.id, limit: 50, before: state.msgs[0].id });
+      const data = await api("/api/messages", { chat_id: cur.id, limit: 50, before: state.msgs[0].id });
+      if (state.cur !== cur) return;
       state.more = data.more;
       merge(data.messages);
       renderThread({ keep: "top" });
     } catch (e) { toast("Не удалось загрузить"); }
+    finally { state.olderLoading = false; }
   }
 
   function closeChat() {
@@ -586,6 +643,19 @@
     if (state.tab === "chats" && state.chatsLoaded) renderList(false);
   }
   $("#back").addEventListener("click", closeChat);
+  function syncMessageFilters() {
+    $$("[data-message-filter]").forEach((button) => {
+      const on = button.dataset.messageFilter === state.messageFilter;
+      button.classList.toggle("on", on);
+      button.setAttribute("aria-pressed", String(on));
+    });
+  }
+  $$("[data-message-filter]").forEach((button) => button.addEventListener("click", () => {
+    state.messageFilter = button.dataset.messageFilter;
+    syncMessageFilters();
+    buzz();
+    renderThread({ keep: "top" });
+  }));
 
   function goBack() {
     if ($("#sheet").classList.contains("on") || $("#lightbox").classList.contains("on")) return closeSheet();
@@ -609,8 +679,8 @@
 
   async function runChatSearch() {
     const q = $("#cq").value.trim(), pane = $("#c-results");
-    if (q.length < 2) { pane.classList.remove("on"); return; }
     const token = ++state.cToken;
+    if (q.length < 2 || !state.cur) { pane.classList.remove("on"); return; }
     pane.classList.add("on");
     pane.replaceChildren(h("div", { class: "hint-line" }, "Ищу…"));
     try {
@@ -621,7 +691,8 @@
       if (token === state.cToken) failBox(pane, runChatSearch);
     }
   }
-  $("#cq").addEventListener("input", debounce(runChatSearch, 350));
+  const chatSearchSoon = debounce(runChatSearch, 350);
+  $("#cq").addEventListener("input", () => { state.cToken++; chatSearchSoon(); });
 
   function jumpTo(id) {
     const el = thread.querySelector(`[data-id="${id}"]`);
@@ -636,14 +707,22 @@
   }
 
   // ───── шторка с действиями, история правок, просмотр фото ─────
-  function closeSheet() { $("#sheet").classList.remove("on"); $("#sheet-bg").classList.remove("on"); $("#lightbox").classList.remove("on"); }
+  let sheetFocus = null;
+  function closeSheet() {
+    $("#sheet").classList.remove("on"); $("#sheet-bg").classList.remove("on"); $("#lightbox").classList.remove("on");
+    $("#sheet").inert = true; $("#lightbox").inert = true;
+    if (sheetFocus && sheetFocus.isConnected) sheetFocus.focus();
+  }
   $("#sheet-bg").addEventListener("click", closeSheet);
   $("#lightbox").addEventListener("click", closeSheet);
 
   function openSheet(...kids) {
-    $("#sheet").replaceChildren(...kids);
+    sheetFocus = document.activeElement;
+    $("#sheet").inert = false;
+    $("#sheet").replaceChildren(h("button", { class: "sheet-close", onclick: closeSheet, "aria-label": "Закрыть" }, "Закрыть"), ...kids);
     $("#sheet").classList.add("on");
     $("#sheet-bg").classList.add("on");
+    $("#sheet button").focus();
   }
 
   function act(label, fn, danger) {
@@ -687,13 +766,17 @@
     } catch (e) { toast("Не удалось загрузить историю"); }
   }
   function openLightbox(src) {
-    $("#lightbox").replaceChildren(h("img", { src }));
+    sheetFocus = document.activeElement;
+    $("#lightbox").inert = false;
+    $("#lightbox").replaceChildren(h("button", { class: "lightbox-close", onclick: closeSheet, "aria-label": "Закрыть фото" }, "Закрыть"), h("img", { src, alt: "Сохранённое фото" }));
     $("#lightbox").classList.add("on");
+    $("#lightbox button").focus();
   }
 
   // ───── автообновление ─────
   async function tick() {
-    if (document.hidden || !state.me || !state.me.premium) return;
+    if (document.hidden || !state.me || !state.me.premium || state.polling) return;
+    state.polling = true;
     try {
       if (state.cur) {
         if (state.detached) return;
@@ -711,20 +794,41 @@
         renderList(false);
       }
     } catch (e) {}
+    finally { state.polling = false; }
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
 
   // ───── старт ─────
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") goBack();
+    if (e.key !== "Tab") return;
+    const modal = $("#lightbox.on") || $("#sheet.on");
+    if (!modal) return;
+    const controls = [...modal.querySelectorAll("button, a, input, [tabindex='0']")].filter((el) => !el.disabled);
+    const first = controls[0], last = controls[controls.length - 1];
+    if (!first) return;
+    if (e.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) {
+      e.preventDefault(); first.focus();
+    }
+  });
+  setChatVisible(false);
+  skeleton($("#list"), 5);
   (async function init() {
     try {
       state.me = await api("/api/me");
       state.bot = state.me.bot || state.bot;
+      $("#connection").textContent = state.me.connected ? "Подключён" : "Не подключён";
+      $("#connection").classList.toggle("ok", state.me.connected);
       setTab("chats", true);
       state.timer = setInterval(tick, 8000);
     } catch (e) {
       $("#tabbar").style.display = "none";
-      $("#list").replaceChildren(h("div", { class: "empty" }, h("b", {}, "Не удалось открыть"),
-        h("p", {}, "Откройте мини-апп из бота ещё раз.")));
+      $("#connection").textContent = "Нет подключения";
+      $("#list").replaceChildren(emptyBox(e.data && e.data.error === "banned" ? "Доступ ограничен" : "Не удалось открыть архив",
+        e.status === 401 ? "Откройте мини-приложение из бота в Telegram." : "Проверьте подключение или откройте приложение из бота ещё раз."),
+        h("button", { class: "cta retry", onclick: () => location.reload() }, "Попробовать снова"));
     }
   })();
 })();

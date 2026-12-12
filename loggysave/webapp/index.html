@@ -6,42 +6,56 @@
 <meta name="color-scheme" content="dark">
 <title>LoggySave</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<link rel="stylesheet" href="/static/style.css?v=app1">
+<meta name="theme-color" content="#190f28">
+<link rel="stylesheet" href="/static/style.css?v=app3">
+<link rel="stylesheet" href="/static/holiday.css?v=app3">
 </head>
 <body>
+<canvas id="snow" aria-hidden="true"></canvas>
 <main id="app">
 
   <!-- ───── вкладки ───── -->
   <section id="v-chats" class="view tab on" data-tab="chats">
     <header class="bar">
-      <div class="garland"></div>
+      <div class="garland" aria-hidden="true"></div>
+      <div class="eyebrow">LOGGYSAVE <span id="ny"></span></div>
       <div class="top">
         <h1>Чаты</h1>
-        <span id="ny" class="pill"></span>
+        <span id="connection" class="pill">Подключение…</span>
       </div>
-      <div class="field"><input id="q" type="search" placeholder="Найти чат" autocomplete="off"></div>
+      <div class="field"><input id="q" type="search" placeholder="Имя или username" aria-label="Найти чат" autocomplete="off"></div>
+      <div id="chat-filters" class="filters" aria-label="Фильтр чатов">
+        <button class="filter on" data-filter="all" aria-pressed="true">Все чаты <span id="chat-count">0</span></button>
+        <button class="filter" data-filter="deleted" aria-pressed="false">С удалёнными</button>
+      </div>
     </header>
     <div id="list" class="scroll"></div>
   </section>
 
   <section id="v-search" class="view tab" data-tab="search">
     <header class="bar">
+      <div class="eyebrow">ВАШ АРХИВ</div>
       <div class="top"><h1>Поиск</h1></div>
-      <div class="field"><input id="gq" type="search" placeholder="Искать по всем сообщениям" autocomplete="off"></div>
+      <p class="subtitle">Нужные слова остаются здесь.</p>
+      <div class="field"><input id="gq" type="search" placeholder="Поиск по тексту сообщений" aria-label="Поиск по сообщениям" autocomplete="off"></div>
     </header>
     <div id="gres" class="scroll"></div>
   </section>
 
   <section id="v-important" class="view tab" data-tab="important">
     <header class="bar">
+      <div class="eyebrow">ВСЕГДА ПОД РУКОЙ</div>
       <div class="top"><h1>Важные</h1></div>
+      <p class="subtitle">То, к чему хочется вернуться.</p>
     </header>
     <div id="imp" class="scroll"></div>
   </section>
 
   <section id="v-profile" class="view tab" data-tab="profile">
     <header class="bar">
+      <div class="eyebrow">LOGGYSAVE</div>
       <div class="top"><h1>Профиль</h1></div>
+      <p class="subtitle">Ваш архив. Ваши настройки.</p>
     </header>
     <div id="prof" class="scroll"></div>
   </section>
@@ -75,6 +89,12 @@
       <input id="cq" type="search" placeholder="Поиск в этой переписке" autocomplete="off">
       <button id="cq-x" class="link-btn">Закрыть</button>
     </div>
+    <div id="message-filters" class="filters message-filters" aria-label="Фильтр сообщений">
+      <button class="filter on" data-message-filter="all" aria-pressed="true">Все</button>
+      <button class="filter" data-message-filter="deleted" aria-pressed="false">Удалённые</button>
+      <button class="filter" data-message-filter="edited" aria-pressed="false">Изменённые</button>
+      <button class="filter" data-message-filter="media" aria-pressed="false">Медиа</button>
+    </div>
     <div class="chat-body">
       <div id="thread" class="scroll"></div>
       <div id="c-results" class="scroll results-pane"></div>
@@ -85,12 +105,11 @@
   </section>
 
   <div id="sheet-bg"></div>
-  <div id="sheet"></div>
-  <div id="lightbox"></div>
-  <div id="toast"></div>
+  <div id="sheet" role="dialog" aria-label="Действия с сообщением" aria-modal="true" inert></div>
+  <div id="lightbox" role="dialog" aria-label="Просмотр фото" aria-modal="true" inert></div>
+  <div id="toast" role="status" aria-live="polite"></div>
 </main>
-<canvas id="snow"></canvas>
-<script src="/static/winter.js?v=app1"></script>
-<script src="/static/app.js?v=app1"></script>
+<script src="/static/winter.js?v=app3"></script>
+<script src="/static/app.js?v=app3"></script>
 </body>
 </html>

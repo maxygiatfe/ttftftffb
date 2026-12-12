@@ -1,6 +1,7 @@
 /* Зимнее оформление: снег на canvas, переключатель снега и обратный отсчёт до Нового года. */
 (() => {
   const cv = document.getElementById("snow");
+  if (!cv) return;
   const pill = document.getElementById("ny");
   const ctx = cv.getContext("2d");
   const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -34,7 +35,7 @@
     W = innerWidth; H = innerHeight;
     cv.width = W * dpr; cv.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const n = Math.round(Math.min(120, Math.max(55, (W * H) / 8500)));
+    const n = Math.round(Math.min(60, Math.max(22, (W * H) / 16000)));
     flakes = Array.from({ length: n }, () => make(true));
   }
   function frame(now) {
@@ -55,15 +56,15 @@
   }
   function setOn(v, save) {
     enabled = v;
-    if (v && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
-    if (!v) { cancelAnimationFrame(raf); raf = 0; ctx.clearRect(0, 0, W, H); }
+    if (v && !document.hidden && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); }
+    if (!v || document.hidden) { cancelAnimationFrame(raf); raf = 0; ctx.clearRect(0, 0, W, H); }
     if (save) { try { localStorage.setItem("snow", v ? "1" : "0"); } catch (e) {} }
   }
 
   // переключатель снега находится в профиле (app.js)
   window.Snow = { isOn: () => enabled, set: (v) => setOn(v, true) };
   addEventListener("resize", resize);
-  document.addEventListener("visibilitychange", () => { last = performance.now(); });
+  document.addEventListener("visibilitychange", () => setOn(enabled, false));
   resize();
   setOn(enabled, false);
 
