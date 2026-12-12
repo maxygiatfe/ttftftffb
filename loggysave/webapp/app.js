@@ -31,10 +31,10 @@
     const headers = { "X-Init-Data": AUTH };
     if (body) headers["Content-Type"] = "application/json";
     const r = await fetch(url, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined });
-    if (r.status === 403) throw { premium: true };
     if (!r.ok) {
       let data = null;
       try { data = await r.json(); } catch (e) {}
+      if (r.status === 403 && data && data.error === "premium") throw { premium: true };
       throw Object.assign(new Error("http " + r.status), { status: r.status, data });
     }
     return r.json();

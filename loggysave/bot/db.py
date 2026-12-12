@@ -304,8 +304,8 @@ async def touch_user(s, tg_user, ref: int | None = None) -> User:
 async def find_user(s, query: str) -> User | None:
     query = query.strip().lstrip("@")
     if query.isdigit():
-        return await s.get(User, int(query))
-    res = await s.execute(select(User).where(func.lower(User.username) == query.lower()))
+        return await s.scalar(select(User).where(User.id == int(query)).with_for_update())
+    res = await s.execute(select(User).where(func.lower(User.username) == query.lower()).with_for_update())
     return res.scalars().first()
 
 

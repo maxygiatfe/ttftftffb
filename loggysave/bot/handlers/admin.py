@@ -704,7 +704,7 @@ async def refund_ask(c: CallbackQuery):
 
 async def do_refund(bot: Bot, pid: int) -> tuple[bool, str]:
     async with Session() as s:
-        p = await s.get(Payment, pid)
+        p = await s.scalar(select(Payment).where(Payment.id == pid).with_for_update())
         if p is None or p.method != "stars" or p.status != "paid" or not p.external_id:
             return False, "Платёж не найден, оплачен не звёздами или уже возвращён."
         try:
@@ -712,7 +712,7 @@ async def do_refund(bot: Bot, pid: int) -> tuple[bool, str]:
         except Exception as e:
             return False, f"Telegram не вернул звёзды: {esc(e)}"
         p.status = "refunded"
-        u = await s.get(User, p.user_id)
+        u = await s.scalar(select(User).where(User.id == p.user_id).with_for_update())
         if u and p.plan in PLANS:
             revoke_plan(u, p.plan)  # снимаем только срок, купленный этим платежом
         await s.commit()

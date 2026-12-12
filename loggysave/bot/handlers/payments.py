@@ -125,11 +125,15 @@ async def pay_stars(c: CallbackQuery, bot: Bot):
 async def pre_checkout(q: PreCheckoutQuery):
     ok = False
     try:
-        pid = int(q.invoice_payload.split(":")[1])
+        prefix, value = q.invoice_payload.split(":")
+        if prefix != "pay":
+            raise ValueError("bad payload")
+        pid = int(value)
         async with Session() as s:
             p = await s.get(Payment, pid)
             ok = bool(p and p.status == "pending" and p.method == "stars"
-                      and p.user_id == q.from_user.id and q.total_amount == int(p.amount))
+                      and p.user_id == q.from_user.id and q.total_amount == int(p.amount)
+                      and q.currency == p.currency == "XTR")
     except Exception:
         log.exception("pre_checkout")
     if ok:
@@ -142,14 +146,18 @@ async def pre_checkout(q: PreCheckoutQuery):
 async def stars_paid(m: Message, bot: Bot):
     sp = m.successful_payment
     try:
-        pid = int(sp.invoice_payload.split(":")[1])
+        prefix, value = sp.invoice_payload.split(":")
+        if prefix != "pay":
+            raise ValueError("bad payload")
+        pid = int(value)
     except Exception:
         return log.error("неизвестный payload оплаты: %s", sp.invoice_payload)
     async with Session() as s:
         p = await s.get(Payment, pid)
         if p is None:
             return log.error("платёж %s не найден", pid)
-        if p.user_id != m.from_user.id or int(p.amount) != sp.total_amount or p.method != "stars":
+        if (p.user_id != m.from_user.id or int(p.amount) != sp.total_amount or p.method != "stars"
+                or sp.currency != p.currency or (p.external_id and p.external_id != sp.telegram_payment_charge_id)):
             log.error("платёж %s: не совпали пользователь или сумма", pid)
             await alert_admins(bot, f"pay-mismatch:{pid}",
                                f"⚠️ Оплата Stars не совпала со счётом #{pid}: от {m.from_user.id}, {sp.total_amount} ⭐. "
@@ -218,6 +226,10 @@ async def pay_crypto(c: CallbackQuery):
         inv = await crypto.create_invoice(usd, f"LoggySave Premium: {PLANS[plan][0]}", str(pid))
     except Exception:
         log.exception("createInvoice")
+        async with Session() as s:
+            p = await s.get(Payment, pid)
+            p.status = "expired"
+            await s.commit()
         return await c.answer("Не удалось создать счёт. Попробуйте позже.", show_alert=True)
     async with Session() as s:
         p = await s.get(Payment, pid)

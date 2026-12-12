@@ -12,7 +12,7 @@ import os
 
 from . import secure
 from .config import ADMIN_IDS, BOT_TOKEN, CRYPTO_TOKEN, DATABASE_URL, ROLLYPAY_ENABLED, ROLLYPAY_SIGNING_SECRET, SENTRY_DSN
-from .db import Session, User, init_db
+from .db import Session, User, engine, init_db
 from .handlers import admin, business, features, messages, payments, user
 from .maintenance import media_cache_step, retention_step, supervised
 from .media import load_file_ids
@@ -70,7 +70,7 @@ async def main() -> None:
     dp.include_routers(admin.router, business.router, messages.router, payments.router, features.router, user.router)
     await bot.set_my_commands([BotCommand(command="start", description="Панель управления")])
     await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
-    await start_web(bot)
+    web_runner = await start_web(bot)
     await bot.delete_webhook(drop_pending_updates=False)
     if DATABASE_URL.startswith("sqlite") and os.getenv("RAILWAY_ENVIRONMENT"):
         # SQLite на Railway стирается при каждом деплое: пользователи «забывают» подключение
@@ -92,7 +92,15 @@ async def main() -> None:
         if not ROLLYPAY_SIGNING_SECRET:
             logging.getLogger(__name__).warning("RollyPay: не задан ROLLYPAY_SIGNING_SECRET, вебхуки отклоняются (оплаты ловит только опрос раз в минуту)")
     # business_connection / business_message / deleted_business_messages подхватятся автоматически
-    await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    try:
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types(), close_bot_session=False)
+    finally:
+        for task in background:
+            task.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
+        await web_runner.cleanup()
+        await bot.session.close()
+        await engine.dispose()
 
 
 if __name__ == "__main__":

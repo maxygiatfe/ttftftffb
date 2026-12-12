@@ -71,8 +71,8 @@ def can_trial(u: User | None) -> bool:
 
 async def start_trial(s, uid: int) -> User | None:
     """Включает пробный период. Возвращает пользователя или None, если он не положен. Коммитит вызывающий."""
-    u = await s.get(User, uid)
-    if not can_trial(u):
+    u = await s.scalar(select(User).where(User.id == uid).with_for_update())
+    if not can_trial(u) or u.banned:
         return None
     u.trial_used = True
     grant_days(u, TRIAL_DAYS)
@@ -125,6 +125,16 @@ async def activate(bot: Bot, payment_id: int) -> bool:
     """Помечает платёж оплаченным и выдаёт Premium. Безопасно вызывать повторно."""
     promo_problem = False
     async with Session() as s:
+        # Блокируем платёж и затем пользователей в одинаковом порядке: разные
+        # оплаты одного владельца/пригласившего не должны терять продления.
+        p = await s.scalar(select(Payment).where(Payment.id == payment_id).with_for_update())
+        if p is None or p.status != "pending":
+            return False
+        referred_by = await s.scalar(select(User.referred_by).where(User.id == p.user_id))
+        user_ids = sorted({p.user_id, *([referred_by] if referred_by else [])})
+        users = {u.id: u for u in (await s.execute(
+            select(User).where(User.id.in_(user_ids)).order_by(User.id).with_for_update()
+        )).scalars()}
         res = await s.execute(
             update(Payment).where(Payment.id == payment_id, Payment.status == "pending")
             .values(status="paid", paid_at=now())
@@ -133,14 +143,14 @@ async def activate(bot: Bot, payment_id: int) -> bool:
             await s.rollback()
             return False
         p = await s.get(Payment, payment_id)
-        u = await s.get(User, p.user_id)
+        u = users.get(p.user_id)
         if u is None:
             u = User(id=p.user_id)
             s.add(u)
         grant_premium(u, p.plan)
         inviter = None
         if REF_BONUS_DAYS > 0 and u.referred_by and not u.ref_rewarded:
-            inviter = await s.get(User, u.referred_by)
+            inviter = users.get(u.referred_by)
             if inviter is not None:
                 grant_days(inviter, REF_BONUS_DAYS)
                 u.ref_rewarded = True
@@ -235,7 +245,7 @@ async def reverse_payment(bot: Bot, pid: int, why: str) -> None:
             await s.rollback()
             return
         p = await s.get(Payment, pid)
-        u = await s.get(User, p.user_id)
+        u = await s.scalar(select(User).where(User.id == p.user_id).with_for_update())
         if u and p.plan in PLANS:
             revoke_plan(u, p.plan)
         await s.commit()
@@ -292,7 +302,7 @@ async def process_rollypay_event(bot: Bot, ev: dict) -> str:
     if p is None or p.method != "rollypay":
         log.warning("RollyPay: платёж %s не найден", pid)
         return "платёж не найден"
-    if p.external_id and rp_id and p.external_id != rp_id:
+    if not isinstance(rp_id, str) or not rp_id or (p.external_id and p.external_id != rp_id):
         await alert_admins(bot, f"rp-mismatch:{pid}", f"⚠️ RollyPay: payment_id не совпал со счётом #{pid} ({rp_id}). Разберитесь вручную.", cooldown=0)
         return "payment_id не совпал"
 
@@ -313,7 +323,8 @@ async def process_rollypay_event(bot: Bot, ev: dict) -> str:
             return "сумма не совпала"
         # подтверждаем статус отдельным запросом к API (если он недоступен, вебхук получит 500 и придёт повторно)
         remote = await rollypay.get_payment(rp_id)
-        if remote.get("status") != "paid" or remote.get("order_id") != ev.get("order_id"):
+        if (remote.get("status") != "paid" or remote.get("order_id") != ev.get("order_id")
+                or not remote_matches_payment(remote, p)):
             await alert_admins(bot, f"rp-unconfirmed:{pid}", f"⚠️ RollyPay: вебхук об оплате #{pid} не подтвердился запросом к API.", cooldown=0)
             return "не подтверждено API"
 
@@ -323,6 +334,21 @@ async def process_rollypay_event(bot: Bot, ev: dict) -> str:
             await s.commit()
     await apply_rollypay_status(bot, pid, status)
     return f"статус {status}"
+
+
+def remote_matches_payment(remote: dict, payment: Payment) -> bool:
+    """Статуса paid недостаточно: сверяем сумму, валюту, режим и наш номер счёта."""
+    try:
+        amount = Decimal(str(remote.get("amount")))
+        expected = Decimal(str(payment.amount)).quantize(Decimal("0.01"))
+        return bool(
+            amount.is_finite() and amount == expected
+            and remote.get("currency", remote.get("payment_currency")) == payment.currency
+            and parse_order_id(remote.get("order_id")) == payment.id
+            and (not remote.get("test") or ROLLYPAY_TEST)
+        )
+    except (InvalidOperation, TypeError, ValueError):
+        return False
 
 
 async def check_rollypay(bot: Bot, only_id: int | None = None) -> bool:
@@ -339,6 +365,9 @@ async def check_rollypay(bot: Bot, only_id: int | None = None) -> bool:
     for p in pays:
         try:
             remote = await rollypay.get_payment(p.external_id)
+            if remote.get("status") == "paid" and not remote_matches_payment(remote, p):
+                await alert_admins(bot, f"rp-amount:{p.id}", f"⚠️ RollyPay: данные оплаты #{p.id} не совпали со счётом. Premium не выдан.")
+                continue
             if remote.get("status") in ("paid", "expired", "canceled"):
                 activated |= await apply_rollypay_status(bot, p.id, remote["status"])
         except Exception:

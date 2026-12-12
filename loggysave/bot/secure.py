@@ -11,9 +11,10 @@ PREFIX = "enc:"
 _key = os.getenv("ENCRYPT_KEY", "").strip()
 try:
     _f = Fernet(_key.encode()) if _key else None
-except Exception:  # неверный ключ: лучше работать без шифрования, чем упасть при старте
-    log.error("ENCRYPT_KEY некорректный: шифрование отключено")
-    _f = None
+except (ValueError, TypeError) as exc:
+    raise RuntimeError("ENCRYPT_KEY некорректный: запуск остановлен, чтобы не сохранять переписки открытым текстом") from exc
+if _f is None and os.getenv("RAILWAY_ENVIRONMENT") and os.getenv("ALLOW_UNENCRYPTED_STORAGE") != "1":
+    raise RuntimeError("Для Railway задайте ENCRYPT_KEY. Для явного разрешения открытого хранения: ALLOW_UNENCRYPTED_STORAGE=1")
 ENABLED = _f is not None
 UNREADABLE = "[не удалось расшифровать]"
 _warned = False

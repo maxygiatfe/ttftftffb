@@ -54,7 +54,8 @@ def purge_cached(ids: set[int]) -> int:
     n = 0
     for f in MEDIA_CACHE.iterdir():
         try:
-            if f.stem.isdigit() and int(f.stem) in ids:
+            message_id = f.stem.split("-", 1)[0]
+            if message_id.isdigit() and int(message_id) in ids:
                 f.unlink()
                 n += 1
         except OSError:
@@ -74,13 +75,13 @@ def clean_media_cache() -> int:
             st = f.stat()
         except OSError:
             continue
-        if f.suffix == ".part" or st.st_mtime < deadline:
+        if (f.suffix == ".part" and st.st_mtime < time.time() - 3600) or st.st_mtime < deadline:
             try:
                 f.unlink()
                 removed += 1
             except OSError:
                 pass
-        else:
+        elif f.suffix != ".part":
             files.append((st.st_mtime, st.st_size, f))
     limit = MEDIA_CACHE_MAX_MB * 1024 * 1024
     total = sum(sz for _m, sz, _f in files)

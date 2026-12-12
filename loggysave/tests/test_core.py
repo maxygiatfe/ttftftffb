@@ -151,6 +151,7 @@ def test_media_cache_cleanup(tmp_path, monkeypatch):
         f.write_bytes(b"x" * 10)
     t = time.time() - 7200
     os.utime(old, (t, t))
+    os.utime(part, (t, t))
     assert maintenance.clean_media_cache() == 2
     assert fresh.exists() and not old.exists() and not part.exists()
     assert maintenance.purge_cached({2}) == 1

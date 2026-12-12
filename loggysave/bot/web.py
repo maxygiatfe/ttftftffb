@@ -1,9 +1,11 @@
 """Веб-сервер мини-аппа «Мои чаты»: статика + JSON API с проверкой подписи Telegram."""
+import asyncio
 import hashlib
 import hmac
 import json
 import logging
 import time
+import uuid
 from collections import deque
 from urllib.parse import parse_qsl
 
@@ -30,7 +32,10 @@ EXT = {"photo": ".jpg", "video": ".mp4", "voice": ".ogg", "audio": ".mp3",
 def validate_init_data(init_data: str, max_age: int = 86400 * 2) -> dict | None:
     """Проверка подписи initData по документации Telegram Mini Apps."""
     try:
-        pairs = dict(parse_qsl(init_data, keep_blank_values=True))
+        raw_pairs = parse_qsl(init_data, keep_blank_values=True)
+        pairs = dict(raw_pairs)
+        if len(pairs) != len(raw_pairs):
+            return None
         got = pairs.pop("hash", None)
         if not got:
             return None
@@ -39,9 +44,13 @@ def validate_init_data(init_data: str, max_age: int = 86400 * 2) -> dict | None:
         calc = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(calc, got):
             return None
-        if time.time() - int(pairs.get("auth_date", "0")) > max_age:
+        age = time.time() - int(pairs.get("auth_date", "0"))
+        if age < -30 or age > max_age:
             return None
-        return json.loads(pairs["user"])
+        user = json.loads(pairs["user"])
+        if not isinstance(user, dict) or type(user.get("id")) is not int or user["id"] <= 0:
+            return None
+        return user
     except Exception:
         return None
 
@@ -74,7 +83,15 @@ async def auth_mw(request: web.Request, handler):
         request["uid"] = user["id"]
         if not rate_ok(user["id"]):
             return web.json_response({"error": "rate"}, status=429, headers={"Retry-After": "30"})
-    return await handler(request)
+        async with Session() as s:
+            if await s.scalar(select(User.banned).where(User.id == user["id"])):
+                return web.json_response({"error": "banned"}, status=403)
+    response = await handler(request)
+    if request.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 def qint(q, name: str, default: int = 0, lo: int | None = None, hi: int | None = None) -> int:
@@ -113,7 +130,7 @@ def iso(dt) -> str | None:
 async def premium_owner(request: web.Request) -> User | None:
     async with Session() as s:
         u = await s.get(User, request["uid"])
-    return u if u and u.is_premium else None
+    return u if u and not u.banned and u.is_premium else None
 
 
 def locked() -> web.Response:
@@ -189,13 +206,19 @@ async def api_settings(request: web.Request):
             return locked()
         for key in ("notify_deleted", "notify_edited"):
             if key in body:
-                setattr(u, key, bool(body[key]))
+                if type(body[key]) is not bool:
+                    raise web.HTTPBadRequest(text=f"bad {key}")
+                setattr(u, key, body[key])
         if "autoreply_on" in body:
+            if type(body["autoreply_on"]) is not bool:
+                raise web.HTTPBadRequest(text="bad autoreply_on")
             want = bool(body["autoreply_on"])
             if want and not u.autoreply_text:
                 return web.json_response({"error": "no_text"}, status=409)  # текст автоответа задаётся в боте
             u.autoreply_on = want
         if "ai_on" in body:
+            if type(body["ai_on"]) is not bool:
+                raise web.HTTPBadRequest(text="bad ai_on")
             want = bool(body["ai_on"])
             if want and not AI_ENABLED:
                 return web.json_response({"error": "unavailable"}, status=409)
@@ -404,6 +427,7 @@ async def api_bookmark(request: web.Request):
     except (TypeError, ValueError):
         raise web.HTTPBadRequest(text="bad id")
     async with Session() as s:
+        await s.execute(select(User.id).where(User.id == uid).with_for_update())
         row = await s.get(SavedMessage, pk)
         if not row or row.owner_id != uid:
             return web.json_response({"error": "not_found"}, status=404)
@@ -433,6 +457,9 @@ async def api_history(request: web.Request):
     return web.json_response({"items": [v.text for v in vers] + [row.text]})
 
 
+_download_locks = [asyncio.Lock() for _ in range(128)]
+
+
 async def serve_file(request: web.Request):
     """Файл по подписанной ссылке /f/<id сообщения>/<срок>/<подпись>."""
     try:
@@ -447,18 +474,25 @@ async def serve_file(request: web.Request):
         return web.Response(status=404)
     if not hmac.compare_digest(_file_sig(pk, row.owner_id, exp), request.match_info["sig"]):
         return web.Response(status=403)
+    async with Session() as s:
+        owner = await s.get(User, row.owner_id)
+        if owner is None or owner.banned or not owner.is_premium:
+            return web.Response(status=403)
     if not rate_ok(-row.owner_id):  # общий лимит на скачивание файлов владельца
         return web.Response(status=429)
     CACHE.mkdir(parents=True, exist_ok=True)
     path = CACHE / f"{row.id}{EXT.get(row.content_type, '.bin')}"
-    if not path.exists():
-        try:
-            tmp = path.with_suffix(".part")
-            await request.app["bot"].download(row.file_id, destination=tmp)
-            tmp.replace(path)
-        except Exception:
-            log.warning("не удалось скачать файл сообщения %s (возможно, больше 20 МБ)", pk)
-            return web.Response(status=404)
+    async with _download_locks[pk % len(_download_locks)]:
+        if not path.exists():
+            tmp = path.with_name(f"{row.id}-{uuid.uuid4().hex}.part")
+            try:
+                await request.app["bot"].download(row.file_id, destination=tmp)
+                tmp.replace(path)
+            except Exception:
+                log.warning("не удалось скачать файл сообщения %s (возможно, больше 20 МБ)", pk)
+                return web.Response(status=404)
+            finally:
+                tmp.unlink(missing_ok=True)
     return web.FileResponse(path, headers={
         "Cache-Control": "private, max-age=3600",
         "X-Content-Type-Options": "nosniff",
