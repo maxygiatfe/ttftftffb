@@ -20,7 +20,7 @@ elif _db.startswith("postgresql://"):
 DATABASE_URL = _db
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
-BANNER = "banner.png"   # баннер со скидкой: виден почти везде
+BANNER = "banner.png"   # основной баннер LoggySave
 PAY_BANNER = "pay.jpg"   # баннер экранов оплаты
 GUIDE = "guide.png"     # инструкция подключения (4 шага)
 
@@ -81,7 +81,7 @@ ROLLYPAY_METHODS = [m for m in (x.strip() for x in os.getenv("ROLLYPAY_METHODS",
 # ---- ИИ-автоответчик (Claude через Anthropic API) ----
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 AI_MODEL = os.getenv("AI_MODEL", "claude-haiku-5-5").strip()          # быстрая и недорогая модель
-AI_ENABLED = bool(ANTHROPIC_API_KEY)
+AI_ENABLED = False  # автоответчик и ИИ-ответы сняты с эксплуатации
 AI_REPLY_PREFIX = os.getenv("AI_REPLY_PREFIX", "🤖 ")                 # метка, что отвечает ИИ (пусто = без метки)
 AI_MAX_PER_HOUR = int(os.getenv("AI_MAX_PER_HOUR", "6"))              # ответов ИИ в один чат за час
 AI_MAX_PER_DAY = int(os.getenv("AI_MAX_PER_DAY", "150"))              # ответов ИИ у одного владельца за сутки

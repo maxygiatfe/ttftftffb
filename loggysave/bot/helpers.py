@@ -105,12 +105,9 @@ def premium_text(rows: list[dict], pct: int = 0, code: str | None = None) -> str
         f"{te('PREMIUM', '🙂')} <b>LoggySave Premium</b>\n\n"
         f"<blockquote>— {te('AUTOREPLY', '💬')} Сохранение чатов и мини-апп «Мои чаты»\n"
         f"— {te('NOTIFY', '🔔')} Удалённые и изменённые сообщения, история правок\n"
-        f"— {te('AUTOREPLY', '💬')} Автоответчик" + (" и ИИ-ответы" if AI_ENABLED else "") + " от вашего имени\n"
         f"— {te('PIN', '📌')} «Мои важные» и команды прямо в чатах</blockquote>\n\n"
         f"<b>{head}</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>\n\n"
         f"{te('CARD', '💳')} Оплата: {pay_methods_text()}\n"
-        + ("<i>Скоро: Telegram-статус, в покупку пока не входит.</i>" if AI_ENABLED
-           else "<i>Скоро: ИИ-автоответчик и Telegram-статус, в покупку пока не входят.</i>")
     )
 
 

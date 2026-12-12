@@ -85,11 +85,11 @@ def main_kb(u):
         [chats],
         [btn("Мой профиль", cb="menu:profile", icon="PROFILE"), btn("Язык", cb="menu:lang", icon="LANG")],
         [toggle("Удаления", u.notify_deleted, "toggle:deleted"), toggle("Изменения", u.notify_edited, "toggle:edited")],
-        [btn("Автоответчик", cb="menu:autoreply", style="success" if u.autoreply_on else "danger", icon="AUTOREPLY"), btn("Мой статус", cb="soon:status", style="danger", icon="STATUS")],
+        [btn("Мой статус", cb="menu:status", style="primary", icon="STATUS")],
         [btn("Все команды", cb="menu:commands", icon="COMMANDS")],
         [btn("Мои важные", cb="menu:important", icon="IMPORTANT"), btn("Достижения", cb="menu:achievements", icon="ACHIEVEMENTS")],
         [btn("Тот самый Премиум", cb="premium:menu", style="success", icon="PREMIUM")],
-        [btn("Пригласить друзей", cb="menu:ref", icon="PROMO")],
+        [btn("Пригласить друзей", cb="menu:ref", icon="PROMO"), btn("Поддержка", cb="menu:support", icon="TOOLS")],
         *([docs_row()] if docs_row() else []),
     ])
 

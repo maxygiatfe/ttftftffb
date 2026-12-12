@@ -65,6 +65,10 @@ class User(Base):
     ref_rewarded: Mapped[bool] = mapped_column(Boolean, default=False)  # пригласивший уже получил бонус за этого человека
     ai_on: Mapped[bool] = mapped_column(Boolean, default=False)         # ИИ-автоответчик
     ai_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)  # инструкция для ИИ от владельца
+    profile_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status_applied_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status_base_first: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status_base_last: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     @property
     def is_premium(self) -> bool:
@@ -285,6 +289,7 @@ async def init_db() -> None:
         await conn.run_sync(_add_missing_columns)
         await conn.run_sync(_widen_columns)
         await conn.run_sync(_ensure_indexes)
+        await conn.execute(update(User).values(autoreply_on=False, ai_on=False))
 
 
 async def touch_user(s, tg_user, ref: int | None = None) -> User:

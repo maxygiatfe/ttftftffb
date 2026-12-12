@@ -263,6 +263,8 @@ async def _ai_release(log_id: int) -> None:
 
 
 async def ai_respond(bot: Bot, chat_id: int, conn_id: str, job: dict) -> None:
+    # Защита для старых отложенных вызовов после удаления функции.
+    return await _ai_release(job["log_id"])
     key = (job["owner_id"], chat_id)
     if key in _ai_busy:  # на предыдущее сообщение этого чата уже готовится ответ
         return await _ai_release(job["log_id"])
@@ -297,7 +299,7 @@ async def ai_respond(bot: Bot, chat_id: int, conn_id: str, job: dict) -> None:
 
 async def autoreply_for(s, owner: User, m: Message) -> str | None:
     """Текст автоответа, если пора ответить собеседнику (не чаще раза в 12 часов на чат)."""
-    if not (owner.autoreply_on and owner.autoreply_text and owner.is_premium):
+    if not AI_ENABLED or not (owner.autoreply_on and owner.autoreply_text and owner.is_premium):
         return None
     sender = m.from_user
     if sender is None or sender.id == owner.id or sender.is_bot:
@@ -472,10 +474,6 @@ async def on_message(m: Message, bot: Bot, fast_kill: asyncio.Task | None = None
         await save(s, owner, m, need_row=False)  # нужна только запись, читать её обратно не надо
         if is_muted(owner.id, m.chat.id):
             kill = _from_other(owner, m) and owner.is_premium  # заглушённый собеседник: сообщение удаляем
-        else:
-            job = await ai_prepare(s, owner, m)
-            if job is None:  # ИИ не отвечает: может сработать обычный автоответ
-                reply = await autoreply_for(s, owner, m)
         await s.commit()
     if kill and not (fast_kill and await fast_kill):  # быстрый путь не сработал: пробуем обычным (заодно предупредим об отсутствии права)
         await delete_muted(bot, owner, m)

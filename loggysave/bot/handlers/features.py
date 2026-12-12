@@ -158,7 +158,13 @@ async def dot_commands_in_bot(m: Message):
     await m.answer(text)
 
 
-# ───────────────────────── Автоответчик ─────────────────────────
+@router.callback_query((F.data == "menu:autoreply") | F.data.startswith("ar:"))
+async def removed_autoreply(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await c.answer("Автоответчик удалён. Используйте «Мой статус» в главном меню.", show_alert=True)
+
+
+# Старые обработчики оставлены для совместимости кода; их callbacks перехвачены выше.
 
 class AutoForm(StatesGroup):
     text = State()

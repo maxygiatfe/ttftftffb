@@ -201,6 +201,8 @@ async def api_trial(request: web.Request):
 async def api_settings(request: web.Request):
     """Переключатели из профиля мини-аппа: уведомления и автоответчик."""
     body = await read_json(request)
+    if any(key in body for key in ("autoreply_on", "ai_on", "autoreply_text", "ai_prompt")):
+        raise web.HTTPBadRequest(text="autoreply removed")
     uid = request["uid"]
     async with Session() as s:
         u = await s.get(User, uid)
