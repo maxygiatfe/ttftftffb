@@ -326,3 +326,23 @@ def test_mute_cache_only_when_mute_can_work():
                 NS(id=7, connection_id=None, is_premium=True, rights={"can_delete_all_messages": True})):
         cache_mute(bad, 55, True)
         assert MUTED == {}                               # без Premium, без права или без подключения быстрый путь не включается
+
+
+def test_disconnect_message_is_honest():
+    from bot import texts
+    plain = texts.disconnected(False)
+    assert "безопасен" not in plain                              # не обещаем того, чего не можем гарантировать
+    assert "подключите меня заново" in plain
+    assert "Premium" in texts.disconnected(True) and "Premium" not in plain
+
+
+def test_paywall_notification_hides_content():
+    import re
+    from bot.helpers import paywall_text
+    for kind in ("deleted", "edited"):
+        t = re.sub(r"<[^>]+>", "", paywall_text(kind, "Анна"))
+        assert "Анна" in t and "Текст скрыт" in t and "Подключите Premium" in t   # видно кто, содержимого нет
+    one = re.sub(r"<[^>]+>", "", paywall_text("deleted", "Анна", 1, "Фото"))
+    assert "Удалено сообщение · Фото" in one                                      # тип показываем, текст нет
+    many = re.sub(r"<[^>]+>", "", paywall_text("deleted", "Анна", 5, "Фото"))
+    assert "Удалено сообщений: 5" in many and "Фото" not in many and "увидеть сообщения" in many

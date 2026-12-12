@@ -2,6 +2,7 @@ import asyncio
 import html
 import logging
 import platform
+import time
 from datetime import datetime, timedelta
 
 from aiogram import Bot, F, Router
@@ -79,7 +80,8 @@ COMMANDS = (
     "/promo_add &lt;код&gt; &lt;процент&gt; [лимит], /promo_del &lt;код&gt;, /promos\n"
     "/refund &lt;номер платежа&gt; — вернуть звёзды\n"
     "/broadcast &lt;текст&gt; — быстрая рассылка всем\n"
-    "/emojiid — узнать ID премиум-эмодзи"
+    "/emojiid — узнать ID премиум-эмодзи\n"
+    "/ping — скорость ответа Telegram и базы"
 )
 
 
@@ -114,6 +116,23 @@ async def edit(c: CallbackQuery, text: str, markup=None):
     except TelegramBadRequest as e:
         if "not modified" not in str(e):
             raise
+
+
+@router.message(Command("ping"))
+async def ping(m: Message, bot: Bot):
+    """Замер скорости: ответ Telegram API, запрос в базу и задержка цикла событий (для сравнения регионов и проверки оптимизаций)."""
+    t = time.perf_counter()
+    await bot.get_me()
+    tg = (time.perf_counter() - t) * 1000
+    t = time.perf_counter()
+    async with Session() as s:
+        await s.execute(select(1))
+    db = (time.perf_counter() - t) * 1000
+    t = time.perf_counter()
+    await asyncio.sleep(0)
+    loop = (time.perf_counter() - t) * 1000
+    await m.answer(f"<b>Пинг</b>\nTelegram API: <b>{tg:.0f} мс</b>\nБаза данных: <b>{db:.0f} мс</b>\n"
+                   f"Цикл событий: {loop:.1f} мс\nuvloop: {'да' if 'uvloop' in type(asyncio.get_running_loop()).__module__ else 'нет'}")
 
 
 @router.message(Command("emojiid"))

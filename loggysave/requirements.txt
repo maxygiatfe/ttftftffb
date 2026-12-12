@@ -6,5 +6,6 @@ aiosqlite>=0.20,<1
 python-dotenv>=1.0,<2
 cryptography>=42
 tzdata>=2024.1
+uvloop>=0.19; sys_platform != "win32"   # ускоряет сетевой ввод-вывод
 # Необязательно: ошибки в Sentry (включается переменной SENTRY_DSN)
 # sentry-sdk>=2

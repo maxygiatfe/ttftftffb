@@ -51,6 +51,15 @@ def start_kb():
     ])
 
 
+def disconnected_kb():
+    """Под сообщением «Вы отключили меня»: те же три кнопки подключения, что и на старте."""
+    return kb([
+        [btn("Установить бот на IOS", cb="start:ios", style="success", icon="IOS")],
+        [btn("Установить бот на Android", cb="start:android", style="success", icon="ANDROID")],
+        [btn("Как подключить?", cb="start:how", style="primary", icon="HOW")],
+    ])
+
+
 def back_start_kb():
     return kb([[btn("Назад", cb="start:back", style="danger", icon="BACK")]])
 

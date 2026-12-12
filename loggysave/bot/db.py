@@ -53,8 +53,8 @@ class User(Base):
     connection_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     rights: Mapped[dict] = mapped_column(JSON, default=dict)
 
-    notify_deleted: Mapped[bool] = mapped_column(Boolean, default=False)
-    notify_edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    notify_deleted: Mapped[bool] = mapped_column(Boolean, default=True)   # уведомления включены сразу, даже без Premium
+    notify_edited: Mapped[bool] = mapped_column(Boolean, default=True)
 
     autoreply_on: Mapped[bool] = mapped_column(Boolean, default=False)
     autoreply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -218,7 +218,9 @@ class MediaId(Base):
     file_id: Mapped[str] = mapped_column(String(256))
 
 
-engine = create_async_engine(DATABASE_URL, pool_pre_ping=True)
+# PostgreSQL: пул побольше, обновы Telegram обрабатываются параллельно и не должны ждать свободного соединения
+_POOL = {"pool_size": 10, "max_overflow": 20, "pool_recycle": 1800} if DATABASE_URL.startswith("postgres") else {}
+engine = create_async_engine(DATABASE_URL, pool_pre_ping=True, **_POOL)
 Session = async_sessionmaker(engine, expire_on_commit=False)
 
 

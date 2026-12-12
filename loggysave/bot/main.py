@@ -96,4 +96,9 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    try:  # uvloop заметно ускоряет сетевой ввод-вывод (только Linux/macOS)
+        import uvloop
+        uvloop.install()
+    except ImportError:
+        pass
     asyncio.run(main())

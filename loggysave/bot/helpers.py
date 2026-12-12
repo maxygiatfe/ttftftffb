@@ -76,6 +76,21 @@ def achievements_text(items) -> str:
     return f"{te('ACHIEVEMENTS', '🏆')} <b>Достижения: {done}/{len(items)}</b>\n\n<blockquote>" + "\n".join(lines) + "</blockquote>"
 
 
+def paywall_text(kind: str, who: str, count: int = 1, type_label: str | None = None) -> str:
+    """Уведомление для пользователя без Premium: факт удаления или правки виден, а сам текст скрыт."""
+    if kind == "deleted":
+        title = "Удалено сообщение" if count == 1 else f"Удалено сообщений: {count}"
+        if type_label and count == 1:
+            title += f" · {type_label}"
+        head = te("TRASH", "🗑")
+        hint = "Подключите Premium, чтобы увидеть сообщение" if count == 1 else "Подключите Premium, чтобы увидеть сообщения"
+    else:
+        title, head = "Изменено сообщение", te("EDIT", "✏️")
+        hint = "Подключите Premium, чтобы увидеть, что было написано раньше"
+    return (f"{head} <b>{title}</b>\n{te('PROFILE', '👤')} {who}\n\n"
+            f"<blockquote>{te('LOCK', '🔒')} <b>Текст скрыт</b>\n{hint}</blockquote>")
+
+
 def premium_text(rows: list[dict], pct: int = 0, code: str | None = None) -> str:
     """Экран Premium: что входит и цены сразу, в рублях и звёздах (rows из pricing.price_rows)."""
     lines = []

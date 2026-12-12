@@ -26,6 +26,7 @@ router = Router()
 # ───────── быстрое удаление сообщений заглушённых собеседников ─────────
 # Проверка идёт из памяти и самой первой (до базы), удаление запускается сразу и параллельно с остальной обработкой.
 MUTED: dict[tuple[str, int], int] = {}   # (id бизнес-подключения, id чата) -> id владельца
+MUTED_ALL: set[tuple[int, int]] = set()  # (id владельца, id чата) для всех заглушённых чатов: проверка без запроса в базу
 _fast_tasks: set[asyncio.Task] = set()
 
 
@@ -34,17 +35,21 @@ async def refresh_mute_cache() -> None:
     async with Session() as s:
         rows = (await s.execute(
             select(User, MutedChat.chat_id).join(MutedChat, MutedChat.owner_id == User.id)
-            .where(User.connection_id.is_not(None), User.banned.is_not(True))
+            .where(User.connection_id.is_not(None), User.connected.is_(True), User.banned.is_not(True))
         )).all()
+        everyone = {(o, c) for o, c in (await s.execute(select(MutedChat.owner_id, MutedChat.chat_id))).all()}
     fresh = {(u.connection_id, chat_id): u.id for u, chat_id in rows
              if u.is_premium and (u.rights or {}).get("can_delete_all_messages")}
     for key in [k for k in MUTED if k not in fresh]:  # не очищаем целиком: иначе на миг пропадёт мут у всех
         del MUTED[key]
     MUTED.update(fresh)
+    MUTED_ALL.intersection_update(everyone)
+    MUTED_ALL.update(everyone)
 
 
 def cache_mute(owner: User, chat_id: int, on: bool) -> None:
     """Сразу обновляет кэш после .мут / .размут / кнопки, не дожидаясь периодического обновления."""
+    (MUTED_ALL.add if on else MUTED_ALL.discard)((owner.id, chat_id))
     key = (owner.connection_id, chat_id)
     if on and owner.connection_id and owner.is_premium and (owner.rights or {}).get("can_delete_all_messages"):
         MUTED[key] = owner.id
@@ -178,7 +183,7 @@ def _insert(table):
     return (pg_insert if engine.dialect.name == "postgresql" else sqlite_insert)(table)
 
 
-async def save(s, owner: User, m: Message) -> SavedMessage | None:
+async def save(s, owner: User, m: Message, need_row: bool = True) -> SavedMessage | None:
     """Сохраняет сообщение атомарно: параллельные апдейты (новое сообщение и его правка, повторная доставка)
     не падают на уникальном ключе, а просто не дублируют запись."""
     name, username = m.chat.full_name or "", m.chat.username
@@ -203,7 +208,7 @@ async def save(s, owner: User, m: Message) -> SavedMessage | None:
         file_id=file_id,
         date=utc(m.date),
     ).on_conflict_do_nothing(index_elements=["owner_id", "chat_id", "message_id"]))
-    return await find_row(s, owner.id, m.chat.id, m.message_id)
+    return await find_row(s, owner.id, m.chat.id, m.message_id) if need_row else None
 
 
 # ───────────────────────── обработчики событий ─────────────────────────
@@ -431,8 +436,8 @@ async def _send_command_result(bot: Bot, m: Message, owner_id: int, text: str, t
         await bot.send_message(m.chat.id, text, business_connection_id=m.business_connection_id)
 
 
-async def is_muted(s, owner_id: int, chat_id: int) -> bool:
-    return await s.get(MutedChat, (owner_id, chat_id)) is not None
+def is_muted(owner_id: int, chat_id: int) -> bool:
+    return (owner_id, chat_id) in MUTED_ALL  # из памяти, без запроса в базу
 
 
 def _from_other(owner: User, m: Message) -> bool:
@@ -462,8 +467,8 @@ async def on_message(m: Message, bot: Bot, fast_kill: asyncio.Task | None = None
         owner = await get_owner(s, bot, m.business_connection_id)
         if owner is None:
             return
-        await save(s, owner, m)
-        if await is_muted(s, owner.id, m.chat.id):
+        await save(s, owner, m, need_row=False)  # нужна только запись, читать её обратно не надо
+        if is_muted(owner.id, m.chat.id):
             kill = _from_other(owner, m) and owner.is_premium  # заглушённый собеседник: сообщение удаляем
         else:
             job = await ai_prepare(s, owner, m)
@@ -486,7 +491,7 @@ async def on_edited(m: Message, bot: Bot, fast_kill: asyncio.Task | None = None)
         owner = await get_owner(s, bot, m.business_connection_id)
         if owner is None:
             return
-        kill = _from_other(owner, m) and owner.is_premium and await is_muted(s, owner.id, m.chat.id)
+        kill = _from_other(owner, m) and owner.is_premium and is_muted(owner.id, m.chat.id)
         row = await find_row(s, owner.id, m.chat.id, m.message_id)
         if row is None:  # раньше не видели это сообщение
             await save(s, owner, m)
@@ -498,7 +503,7 @@ async def on_edited(m: Message, bot: Bot, fast_kill: asyncio.Task | None = None)
             if old != text:
                 s.add(MessageVersion(message_pk=row.id, text=old))
                 row.text, row.edited_at = text, now()
-                if not row.is_outgoing and not await is_muted(s, owner.id, row.chat_id):
+                if not row.is_outgoing and not is_muted(owner.id, row.chat_id):
                     peer = await peer_info(s, owner.id, row.chat_id, row.sender_name)
                     notify = (peer, row.id, old, text)
         await s.commit()
@@ -525,7 +530,7 @@ async def on_deleted(ev: BusinessMessagesDeleted, bot: Bot):
         rows = [r for r in res.scalars().all()]
         for r in rows:
             r.deleted_at = now()
-        muted = await is_muted(s, owner.id, ev.chat.id)
+        muted = is_muted(owner.id, ev.chat.id)
         incoming = [] if muted else [r for r in rows if not r.is_outgoing]
         edited = set()
         peer = None
@@ -569,16 +574,22 @@ def open_url(peer) -> str:
     return f"https://t.me/{username}" if username else f"tg://user?id={chat_id}"
 
 
-def notif_kb(peer, hist_pk: int | None = None, premium: bool = False, imp_pk: int | None = None):
+def notif_kb(peer, hist_pk: int | None = None, imp_pk: int | None = None):
     row = [k.btn("Открыть чат", url=open_url(peer), style="success", icon="OPEN_CHAT")]
     if hist_pk:
         row.append(k.btn("История правок", cb=f"hist:{hist_pk}", style="danger", icon="HISTORY"))
     rows = [row]
     if imp_pk:
         rows.append([k.btn("В важные", cb=f"imp:add:{imp_pk}", icon="IMPORTANT")])
-    if premium:
-        rows.append([k.btn("Открыть Premium", cb="premium:menu", style="primary", icon="PREMIUM")])
     return k.kb(rows)
+
+
+def paywall_kb(peer):
+    """Под уведомлением без Premium: главная кнопка, затем «Открыть чат»."""
+    return k.kb([
+        [k.btn("Подключить Premium", cb="premium:menu", style="success", icon="PREMIUM")],
+        [k.btn("Открыть чат", url=open_url(peer), icon="OPEN_CHAT")],
+    ])
 
 
 async def safe_send(make, tries: int = 3):
@@ -601,9 +612,7 @@ async def notify_edited(bot: Bot, owner: User, peer, pk: int, old: str | None, n
     who = who_html(peer)
     if not owner.is_premium:
         await safe_send(lambda: bot.send_message(
-            owner.id,
-            f"{te('EDIT', '✏️')} <b>Изменено сообщение</b>\n{te('PROFILE', '👤')} {who}\n\nЧто было написано раньше, видно с Premium.",
-            reply_markup=notif_kb(peer, premium=True),
+            owner.id, helpers.paywall_text("edited", who), reply_markup=paywall_kb(peer),
             link_preview_options={"is_disabled": True},
         ))
         return
@@ -651,10 +660,9 @@ async def notify_deleted(bot: Bot, owner: User, peer, rows: list[SavedMessage], 
         return
     who = who_html(peer)
     if not owner.is_premium:
+        label = TYPE_LABEL.get(rows[0].content_type) if len(rows) == 1 else None  # тип (фото, голосовое) показываем, текст нет
         await safe_send(lambda: bot.send_message(
-            owner.id,
-            f"{te('TRASH', '🗑')} <b>Удалено сообщений: {len(rows)}</b>\n{te('PROFILE', '👤')} {who}\n\nЧто в них было, видно с Premium.",
-            reply_markup=notif_kb(peer, premium=True),
+            owner.id, helpers.paywall_text("deleted", who, len(rows), label), reply_markup=paywall_kb(peer),
             link_preview_options={"is_disabled": True},
         ))
         return
