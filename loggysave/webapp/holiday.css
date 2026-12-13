@@ -74,14 +74,29 @@ body::after{display:block;z-index:0;background:linear-gradient(180deg,#160d2320,
 @media(max-width:360px){.bar{padding-left:15px;padding-right:15px}.garland{margin-left:-15px;margin-right:-15px}.bar h1{font-size:28px}.eyebrow{font-size:8px;letter-spacing:1.7px}.eyebrow span{font-size:9px}.card{padding:15px;margin-left:10px;margin-right:10px}.name{font-size:13px}.item{padding:13px 10px;gap:10px}.badge{padding:4px 5px}.avatar{width:43px;height:43px}.message-filters{gap:5px}.message-filters .filter{padding:7px 9px;font-size:10px}}
 @media(prefers-reduced-motion:reduce){.empty-art,.hero{animation:none}}
 
-/* Liquid glass: преломляющие блики без тяжёлого SVG-фильтра на весь экран. */
-:root{--ease:cubic-bezier(.22,1,.36,1)}
+/* Liquid glass: мягкие блики и глубина без тяжёлых фильтров на весь экран. */
+:root{--ease:cubic-bezier(.22,1,.36,1);--glass-edge:#ffffff38;--glass-highlight:#fff8df}
+body::before{inset:-12%;background:
+  radial-gradient(ellipse 38% 28% at 12% 16%,#d69a7a36,transparent 72%),
+  radial-gradient(ellipse 34% 30% at 88% 28%,#7e67c044,transparent 72%),
+  radial-gradient(ellipse 40% 32% at 55% 100%,#277c6960,transparent 72%),
+  linear-gradient(180deg,#160e2560,#160e2520 35%,#160e2550),url(/static/img/bg.jpg) center/cover no-repeat;
+  animation:aurora 24s ease-in-out infinite alternate}
+body::after{background:linear-gradient(115deg,#12091d45,#ffffff05 42%,#12091d55),linear-gradient(180deg,#160d2320,#160d2320 45%,#160d2360)}
+@keyframes aurora{0%{transform:scale(1) translate3d(-1%,0,0);filter:hue-rotate(0deg)}50%{transform:scale(1.06) translate3d(1%,1%,0);filter:hue-rotate(8deg)}100%{transform:scale(1.1) translate3d(-1%,-1%,0);filter:hue-rotate(-5deg)}}
 .bar,#tabbar,#sheet{backdrop-filter:blur(24px) saturate(175%);-webkit-backdrop-filter:blur(24px) saturate(175%)}
-.bar{background:linear-gradient(120deg,#ffffff12,transparent 60%),linear-gradient(145deg,#34213c62,#170e2a8c);border-bottom:1px solid #ffffff26;box-shadow:inset 0 1px 0 #ffffff20}
-.card,.item{background:radial-gradient(ellipse at 0 0,#ffffff20,transparent 65%),linear-gradient(115deg,#402b5052,#1e122c70);border-color:#ffffff38;box-shadow:inset 0 1px 0 #ffffff59,inset 1px 0 0 #ffffff20,inset 0 -1px 0 #ffffff13,0 10px 26px #10071935;backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%)}
-.item:active{background:linear-gradient(125deg,#ffffff20,#3a25476b)}
+.bar{position:relative;background:linear-gradient(120deg,#ffffff14,transparent 60%),linear-gradient(145deg,#34213c62,#170e2a8c);border-bottom:1px solid #ffffff26;box-shadow:inset 0 1px 0 #ffffff20}
+.bar::after{content:"";position:absolute;left:10%;right:10%;bottom:-1px;height:1px;background:linear-gradient(90deg,transparent,#ffe7b866,transparent);opacity:.7;animation:lineGlow 4s ease-in-out infinite}
+.card,.item{position:relative;isolation:isolate;background:radial-gradient(ellipse at 0 0,#ffffff20,transparent 65%),linear-gradient(115deg,#402b5052,#1e122c70);border-color:var(--glass-edge);box-shadow:inset 0 1px 0 #ffffff59,inset 1px 0 0 #ffffff20,inset 0 -1px 0 #ffffff13,0 10px 26px #10071935;backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%);overflow:hidden}
+.card::before,.item::before{content:"";position:absolute;z-index:-1;inset:0;background:linear-gradient(115deg,#ffffff1c,transparent 24%,transparent 68%,#ffffff08);transform:translateX(-115%);transition:transform .7s var(--ease);pointer-events:none}
+.card::after,.item::after{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(125deg,#ffffff4a,transparent 25%,transparent 70%,#ffdb8d26);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:.45;pointer-events:none;transition:opacity .3s}
+.card:hover::before,.item:hover::before{transform:translateX(115%)}
+.card:hover::after,.item:hover::after{opacity:.9}
+.item:hover{border-color:#ffffff50;transform:translateY(-2px);box-shadow:inset 0 1px 0 #ffffff59,0 14px 30px #1007194d}
+.item:active{background:linear-gradient(125deg,#ffffff20,#3a25476b);transform:scale(.985)!important}
 .profile-hero{background:radial-gradient(ellipse at 100% 0,#ffe0a330,transparent 65%),linear-gradient(135deg,#694b614d,#21142f75);border-color:#ffe5b659}
 #tabbar{background:linear-gradient(120deg,#ffffff20,transparent 55%),linear-gradient(140deg,#63497542,#21142e6b);border-color:#ffffff50;box-shadow:inset 0 1px 0 #ffffff80,inset 1px 0 0 #ffffff30,inset 0 -1px 0 #ffffff20,0 10px 35px #10071966}
+.tabbtn.on::after{content:"";position:absolute;left:25%;right:25%;bottom:3px;height:2px;border-radius:2px;background:var(--gold);box-shadow:0 0 12px var(--gold);animation:tabLine .45s var(--ease)}
 #sheet{background:linear-gradient(135deg,#ffffff19,transparent 55%),linear-gradient(145deg,#432a517d,#21142fb8);border-color:#ffffff40}
 .field input,.chat-search input{background:linear-gradient(120deg,#ffffff12,#ffffff05);border-color:#ffffff2a;box-shadow:inset 0 1px 0 #ffffff15}
 .tab.on{opacity:1;transform:none}
@@ -109,5 +124,12 @@ body::after{display:block;z-index:0;background:linear-gradient(180deg,#160d2320,
 @keyframes glassRipple{from{transform:translate(-50%,-50%) scale(.1);opacity:1}to{transform:translate(-50%,-50%) scale(2.3);opacity:0}}
 @keyframes glassRise{from{opacity:0;transform:translateY(10px) scale(.985)}to{opacity:1;transform:none}}
 @keyframes tabSpring{0%{transform:scale(.8) translateY(2px)}55%{transform:scale(1.12) translateY(-2px)}100%{transform:none}}
+@keyframes lineGlow{0%,100%{opacity:.25;transform:scaleX(.65)}50%{opacity:.9;transform:scaleX(1)}}
+@keyframes tabLine{from{opacity:0;transform:scaleX(0)}to{opacity:1;transform:scaleX(1)}}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.card,.item,#tabbar,#sheet,.bar{background:#291b38f5}}
-@media(prefers-reduced-motion:reduce){.card,.item,.tabbtn.on svg,.glass-press::after{animation:none!important}.avatar-photo{transition:none}.card{opacity:1;transform:none}}
+@media(max-width:600px){
+  .bar,#tabbar,#sheet{backdrop-filter:blur(18px) saturate(155%);-webkit-backdrop-filter:blur(18px) saturate(155%)}
+  .card,.item{backdrop-filter:blur(14px) saturate(145%);-webkit-backdrop-filter:blur(14px) saturate(145%)}
+  body::before{animation-duration:34s}
+}
+@media(prefers-reduced-motion:reduce){body::before,.card,.item,.tabbtn.on svg,.glass-press::after,.bar::after,.tabbtn.on::after{animation:none!important}.avatar-photo{transition:none}.card,.item{opacity:1;transform:none}.card::before,.item::before,.card::after,.item::after{display:none}}
