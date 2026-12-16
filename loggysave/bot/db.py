@@ -50,7 +50,7 @@ class User(Base):
     premium_forever: Mapped[bool] = mapped_column(Boolean, default=False)
 
     connected: Mapped[bool] = mapped_column(Boolean, default=False)
-    connection_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    connection_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)  # по нему ищем владельца на каждое бизнес-событие
     rights: Mapped[dict] = mapped_column(JSON, default=dict)
 
     notify_deleted: Mapped[bool] = mapped_column(Boolean, default=True)   # уведомления включены сразу, даже без Premium
@@ -265,6 +265,7 @@ _INDEXES = [
     "CREATE INDEX IF NOT EXISTS ix_saved_owner_chat_id ON saved_messages (owner_id, chat_id, id)",
     "CREATE INDEX IF NOT EXISTS ix_saved_owner_id ON saved_messages (owner_id, id)",
     "CREATE INDEX IF NOT EXISTS ix_saved_date ON saved_messages (date)",
+    "CREATE INDEX IF NOT EXISTS ix_users_connection_id ON users (connection_id)",
 ]
 
 

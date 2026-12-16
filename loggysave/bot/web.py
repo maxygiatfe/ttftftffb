@@ -13,6 +13,7 @@ from urllib.parse import parse_qsl
 
 from aiogram import Bot
 from aiohttp import web
+from aiohttp.web_response import ContentCoding
 from sqlalchemy import func, select
 
 from . import rollypay
@@ -93,6 +94,9 @@ async def auth_mw(request: web.Request, handler):
     response = await handler(request)
     if request.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+        if (type(response) is web.Response and isinstance(response.body, bytes) and len(response.body) > 1024
+                and "gzip" in request.headers.get("Accept-Encoding", "")):
+            response.enable_compression(ContentCoding.gzip)  # списки чатов и сообщений в JSON сжимаются в разы
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
@@ -534,12 +538,12 @@ async def serve_file(request: web.Request):
         owner = await s.get(User, row.owner_id)
         if owner is None or owner.banned or not owner.is_premium:
             return web.Response(status=403)
-    if not rate_ok(-row.owner_id):  # общий лимит на скачивание файлов владельца
-        return web.Response(status=429)
     CACHE.mkdir(parents=True, exist_ok=True)
     path = CACHE / f"{row.id}{EXT.get(row.content_type, '.bin')}"
     async with _download_locks[pk % len(_download_locks)]:
         if not path.exists():
+            if not rate_ok(-row.owner_id):  # лимит на скачивание из Telegram; файлы из кэша отдаём без ограничений
+                return web.Response(status=429)
             tmp = path.with_name(f"{row.id}-{uuid.uuid4().hex}.part")
             try:
                 await request.app[BOT_KEY].download(row.file_id, destination=tmp)
