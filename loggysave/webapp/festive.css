@@ -1,0 +1,53 @@
+/* Праздничные детали поверх holiday.css: огни гирлянды, снежные шапки, счётчик до Нового года.
+   Анимации только на opacity/transform (дёшево для GPU), а тяжёлые эффекты списка облегчены. */
+
+/* ── производительность: размытие на каждой строке списка и hue-rotate на весь фон сильно грузят телефон ── */
+.item{backdrop-filter:none;-webkit-backdrop-filter:none;
+  background:radial-gradient(ellipse at 0 0,#ffffff1c,transparent 65%),linear-gradient(115deg,#38264ae0,#21142fec)}
+@keyframes aurora{0%{transform:scale(1) translate3d(-1%,0,0)}50%{transform:scale(1.06) translate3d(1%,1%,0)}100%{transform:scale(1.1) translate3d(-1%,-1%,0)}}
+
+/* ── мерцающие огоньки гирлянды ── */
+.garland{position:relative}
+.garland::before,.garland::after{content:"";position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen}
+.garland::before{background:
+  radial-gradient(circle at 6% 56%,#ffd36e99 0,transparent 15px),
+  radial-gradient(circle at 24% 50%,#ff7a8a88 0,transparent 14px),
+  radial-gradient(circle at 41% 60%,#ffd36e99 0,transparent 15px),
+  radial-gradient(circle at 58% 50%,#7fe3b388 0,transparent 14px),
+  radial-gradient(circle at 75% 58%,#ffd36e99 0,transparent 15px),
+  radial-gradient(circle at 93% 50%,#8fb8ff88 0,transparent 14px);
+  animation:bulbA 2.4s ease-in-out infinite alternate}
+.garland::after{background:
+  radial-gradient(circle at 15% 60%,#ff7a8a88 0,transparent 14px),
+  radial-gradient(circle at 32% 52%,#8fb8ff88 0,transparent 14px),
+  radial-gradient(circle at 49% 58%,#ffd36e99 0,transparent 15px),
+  radial-gradient(circle at 66% 52%,#ff7a8a88 0,transparent 14px),
+  radial-gradient(circle at 84% 60%,#7fe3b388 0,transparent 14px);
+  animation:bulbB 2.4s ease-in-out infinite alternate}
+@keyframes bulbA{from{opacity:.1}to{opacity:1}}
+@keyframes bulbB{from{opacity:1}to{opacity:.1}}
+
+/* ── счётчик до Нового года ── */
+.eyebrow #ny{padding:4px 10px;border-radius:999px;border:1px solid #ffdb8d33;
+  background:linear-gradient(135deg,#ffdb8d22,#ffdb8d08);color:#ffe9b8;font-weight:600;font-size:10px;letter-spacing:.2px}
+.eyebrow #ny::before{content:"✦";margin-right:6px;color:var(--gold)}
+.eyebrow #ny:empty{display:none}
+
+/* ── снежная шапка на карточке профиля ── */
+.profile-hero{background:
+  radial-gradient(ellipse at 50% 0,#fffffff2 0 40%,#fff0 78%) 6% 0/58px 11px no-repeat,
+  radial-gradient(ellipse at 50% 0,#fffffff2 0 40%,#fff0 78%) 24% 0/78px 14px no-repeat,
+  radial-gradient(ellipse at 50% 0,#fffffff2 0 40%,#fff0 78%) 47% 0/50px 10px no-repeat,
+  radial-gradient(ellipse at 50% 0,#fffffff2 0 40%,#fff0 78%) 66% 0/74px 13px no-repeat,
+  radial-gradient(ellipse at 50% 0,#fffffff2 0 40%,#fff0 78%) 89% 0/56px 11px no-repeat,
+  radial-gradient(ellipse at 100% 0,#ffe0a330,transparent 65%),linear-gradient(135deg,#694b614d,#21142f75)}
+
+/* ── цифры статистики ── */
+.stat b{background:linear-gradient(180deg,#fff8e6,#ffd88a);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:none}
+
+/* ── сообщения: лёгкий блик сверху ── */
+.msg{box-shadow:0 4px 14px #00000026,inset 0 1px 0 #ffffff12}
+.msg.out{box-shadow:0 4px 14px #06241c40,inset 0 1px 0 #ffffff1c}
+.msg.deleted{box-shadow:inset 2px 0 0 #f5a0b6,0 4px 14px #00000026}
+
+@media(prefers-reduced-motion:reduce){.garland::before,.garland::after{animation:none;opacity:.7}}

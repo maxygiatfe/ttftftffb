@@ -90,10 +90,12 @@
 
   // ───── оформление ─────
   const initials = (n) => (n || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("") || "?";
+  const AVATAR_PALETTE = [[152, 40, 31], [350, 44, 36], [40, 60, 38], [205, 42, 35], [268, 36, 37], [172, 38, 30]];
   function paint(el, name) {
     let x = 0;
     for (const c of name || "?") x = (x * 31 + c.charCodeAt(0)) % 360;
-    el.style.background = `linear-gradient(145deg,hsl(${x} 24% 36%),hsl(${(x + 25) % 360} 25% 25%))`;
+    const [hue, sat, lum] = AVATAR_PALETTE[x % AVATAR_PALETTE.length]; // новогодняя палитра: ель, ягоды, золото, лёд, слива
+    el.style.background = `linear-gradient(145deg,hsl(${hue} ${sat}% ${lum + 5}%),hsl(${(hue + 22) % 360} ${sat}% ${lum - 7}%))`;
     el.textContent = initials(name);
   }
   const sameDay = (a, b) => a.toDateString() === b.toDateString();
