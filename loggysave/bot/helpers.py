@@ -168,6 +168,7 @@ def bot_commands_text() -> str:
         "/delete_my_data — удалить мои данные\n\n"
         "<code>.итог</code> — личный итог года\n\n"
         "<code>.статистика</code> — ваша статистика\n\n"
+        "<code>.неделя</code> или /week — дайджест недели\n\n"
         "<blockquote>Эти команды пишите прямо в чат с ботом.</blockquote>"
     )
 
@@ -191,3 +192,56 @@ def chat_summary(st: dict) -> str:
         f"Сообщений: {st['total']} (ваших {st['mine']}, собеседника {st['total'] - st['mine']})\n"
         f"Удалено: {st['deleted']} · изменено: {st['edits']}{since}"
     )
+
+
+_BARS = "▁▂▃▄▅▆▇█"
+_WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
+
+
+def sparkline(counts: list[int]) -> str:
+    """Столбики по дням: ▁ (мало) … █ (максимум недели). Дни без сообщений: пустая точка."""
+    top = max(counts, default=0)
+    if top <= 0:
+        return "·" * len(counts)
+    return "".join("·" if c <= 0 else _BARS[min(len(_BARS) - 1, round(c / top * (len(_BARS) - 1)))] for c in counts)
+
+
+def streak(counts: list[int]) -> int:
+    """Сколько последних дней подряд были сообщения. Если сегодня ещё пусто, серия считается до вчера."""
+    items = list(counts)
+    if items and items[-1] == 0:
+        items.pop()
+    n = 0
+    for c in reversed(items):
+        if c <= 0:
+            break
+        n += 1
+    return n
+
+
+def week_digest(st: dict) -> str:
+    """Дайджест недели (st из stats.weekly_stats). Только счётчики и имя собеседника, без текста сообщений."""
+    days = st["days"]
+    counts = [c for _d, c in days]
+    if st["saved"] == 0:
+        return (f"{te('STATS', '📊')} <b>Дайджест недели</b>\n\n"
+                "За последние 7 дней сообщений не сохранено. Как только кто-то напишет, здесь появится сводка.")
+    best_day, best = max(days, key=lambda x: x[1])
+    lines = [
+        f"{te('STATS', '📊')} <b>Дайджест недели</b>",
+        "",
+        f"<code>{sparkline(counts)}</code>",
+        f"{days[0][0]:%d.%m} — {days[-1][0]:%d.%m}",
+        "",
+        f"Сохранено: <b>{st['saved']}</b>",
+        f"Удалённых поймано: <b>{st['deleted']}</b>",
+        f"Правок поймано: <b>{st['edits']}</b>",
+        f"Самый живой день: <b>{_WEEKDAYS[best_day.weekday()]}</b> ({best})",
+    ]
+    if st.get("top_chat"):
+        _cid, n, name = st["top_chat"]
+        lines.append(f"Больше всего переписки: <b>{html.escape(name) if name else 'без имени'}</b> ({n})")
+    run = streak(counts)
+    if run >= 2:
+        lines.append(f"🔥 Серия: <b>{run} {plural(run, 'день', 'дня', 'дней')}</b> подряд")
+    return "\n".join(lines)
