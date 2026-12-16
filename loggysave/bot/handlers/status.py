@@ -151,14 +151,13 @@ async def refresh_statuses(bot: Bot):
     import asyncio
     import logging
     async with Session() as s:
-        ids = (await s.scalars(select(User.id).where(
+        rows = (await s.execute(select(User.id, User.profile_status, User.status_base_first, User.status_applied_name).where(
             User.profile_status.in_(["social", "sleep", "time"]), User.connected.is_(True), User.banned.is_(False)
         ))).all()
-    for uid in ids:
+    for uid, mode, base, applied in rows:
         try:
-            async with Session() as s:
-                u = await s.get(User, uid)
-                mode = u.profile_status
+            if base is not None and applied == f"{base} · {status_label(mode)}":
+                continue  # имя уже актуально: ни блокировки в базе, ни запроса в Telegram
             # Повторное применение также проверяет актуальные права и блокировку.
             await apply_status(bot, uid, mode, refresh=True)
             await asyncio.sleep(.1)
