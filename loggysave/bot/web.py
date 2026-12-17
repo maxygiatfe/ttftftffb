@@ -12,6 +12,7 @@ from io import BytesIO
 from urllib.parse import parse_qsl
 
 from aiogram import Bot
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiohttp import web
 from aiohttp.web_response import ContentCoding
 from sqlalchemy import func, select
@@ -505,33 +506,44 @@ async def api_avatar(request: web.Request):
         cached = _avatars.get(key)
         if cached and time.monotonic() < cached[0]:
             _avatars.move_to_end(key)
-            image = cached[1]
+            _, image, transient = cached
         else:
-            image = None
+            image, transient, ttl = None, False, 600
             try:
                 async with _avatar_slots:
-                    async with asyncio.timeout(12):
+                    async with asyncio.timeout(15):
                         bot = request.app[BOT_KEY]
+                        file_id = None
                         if cid > 0:
-                            photos = await bot.get_user_profile_photos(cid, limit=1)
-                            file_id = photos.photos[0][0].file_id if photos.photos else None
-                        else:
-                            chat = await bot.get_chat(cid)
-                            file_id = chat.photo.small_file_id if chat.photo else None
+                            try:
+                                photos = await bot.get_user_profile_photos(cid, limit=1)
+                                file_id = photos.photos[0][0].file_id if photos.photos else None
+                            except (TelegramBadRequest, TelegramForbiddenError):
+                                file_id = None
+                        if not file_id:  # фото скрыто настройками приватности или это группа/канал
+                            try:
+                                chat = await bot.get_chat(cid)
+                                file_id = chat.photo.small_file_id if chat.photo else None
+                            except (TelegramBadRequest, TelegramForbiddenError):
+                                file_id = None
                         if file_id:
                             buffer = BytesIO()
                             await bot.download(file_id, destination=buffer)
                             if buffer.tell() <= 256 * 1024:
                                 image = buffer.getvalue()
-            except Exception:
-                log.debug("Фото профиля недоступно для чата %s", cid)
-            _avatars[key] = (time.monotonic() + (1800 if image else 300), image)
+                ttl = 1800 if image else 900
+            except TelegramRetryAfter as e:
+                transient, ttl = True, min(max(int(e.retry_after), 5), 60)
+            except Exception:  # сеть, таймаут, сбой Telegram: не запоминаем надолго, чтобы повторить
+                log.debug("Фото профиля временно недоступно для чата %s", cid)
+                transient, ttl = True, 15
+            _avatars[key] = (time.monotonic() + ttl, image, transient)
             _avatars.move_to_end(key)
-            while len(_avatars) > 128:
+            while len(_avatars) > 512:
                 _avatars.popitem(last=False)
     if not image:
-        return web.Response(status=404)
-    return web.Response(body=image, content_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
+        return web.Response(status=503 if transient else 404, headers={"Retry-After": "10"} if transient else None)
+    return web.Response(body=image, content_type="image/jpeg", headers={"Cache-Control": "private, max-age=900"})
 
 
 async def serve_file(request: web.Request):
