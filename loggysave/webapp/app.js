@@ -922,6 +922,8 @@
       h("div", { class: "adv-head" },
         h("h3", {}, "Адвент-календарь"),
         h("p", {}, `Открыто ${d.opened} из ${d.doors.filter((x) => x.day <= 31).length} · получено ${d.total_days} ${daysWord(d.total_days)} Premium`)),
+      h("div", { class: "adv-lights", "aria-hidden": "true" }, ...["#ff6b8b", "#ffd166", "#7ad7f0", "#7be0a7", "#b69cff", "#ff6b8b", "#ffd166", "#7ad7f0", "#7be0a7", "#b69cff"].map((c, i) => {
+        const el = h("i", {}); el.style.cssText = `--c:${c};--d:${(i % 5) * .3}s`; return el; })),
       h("div", { class: "doors" }, ...d.doors.map((x) => doorEl(x, justOpened))),
       ready ? h("button", { class: "cta adv-cta", onclick: openToday }, "Открыть сегодняшний подарок")
             : h("p", { class: "adv-note" }, "Сегодняшний подарок уже забран. Новая дверца — завтра."));
@@ -942,9 +944,9 @@
     if (advent.focus && advent.focus.isConnected) advent.focus.focus();
     if (advent.premiumChanged) { advent.premiumChanged = false; if (state.tab === "profile") setTab("profile", true); }
   }
-  function confetti() {
+  function confetti(target) {
     if (reduceMotion.matches) return;
-    const box = $("#advent"), colors = ["#ffd166", "#ff6b8b", "#7ad7f0", "#b69cff", "#fff"];
+    const box = target || $("#advent"), colors = ["#ffd166", "#ff6b8b", "#7ad7f0", "#b69cff", "#fff"];
     const wrap = h("div", { class: "confetti", "aria-hidden": "true" });
     for (let i = 0; i < 36; i++) {
       const p = h("i", {});
@@ -954,6 +956,29 @@
     box.append(wrap);
     setTimeout(() => wrap.remove(), 1600);
   }
+
+  function showReveal(r) {
+    const box = h("div", { id: "adv-reveal", role: "status" });
+    const NS = "http://www.w3.org/2000/svg";
+    const gift = h("div", { class: "gift", "aria-hidden": "true" });
+    gift.innerHTML = '<svg viewBox="0 0 150 150" width="150" height="150"><defs><linearGradient id="gb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6b8b"/><stop offset="1" stop-color="#c2274e"/></linearGradient></defs>'
+      + '<rect x="22" y="62" width="106" height="76" rx="10" fill="url(#gb)"/><rect x="67" y="62" width="16" height="76" fill="#ffd166"/>'
+      + '<g class="lid"><rect x="14" y="42" width="122" height="26" rx="9" fill="#ff8aa4"/><rect x="67" y="42" width="16" height="26" fill="#ffe08a"/>'
+      + '<path d="M75 42C58 14 28 22 42 40 50 48 68 44 75 42zM75 42C92 14 122 22 108 40 100 48 82 44 75 42z" fill="#ffd166" stroke="#d9941a" stroke-width="2"/></g></svg>';
+    const prize = h("div", { class: "prize" }, h("b", {}, "+" + r.reward), h("span", {}, `${daysWord(r.reward)} Premium`), h("small", {}, `Подарок за ${r.today} декабря`));
+    const close = () => { box.classList.add("out"); setTimeout(() => box.remove(), 300); };
+    const go = h("button", { class: "cta go", type: "button", onclick: close }, "Забрать");
+    box.append(h("div", { class: "rays" }), h("div", { class: "flash" }), gift, prize, go);
+    if (!reduceMotion.matches) for (let i = 0; i < 14; i++) {
+      const s = h("i", { class: "spark" }), a = (i / 14) * Math.PI * 2, d = 110 + Math.random() * 90;
+      s.style.cssText = `--dx:${Math.cos(a) * d}px;--dy:${Math.sin(a) * d}px;animation-delay:${1.05 + Math.random() * .1}s`;
+      box.append(s);
+    }
+    $("#app").append(box);
+    setTimeout(() => { buzz("heavy"); notify("success"); if (!reduceMotion.matches) confetti(box); }, reduceMotion.matches ? 0 : 1050);
+    go.focus();
+    return close;
+  }
   async function openToday() {
     if (advent.busy) return;
     advent.busy = true;
@@ -962,8 +987,7 @@
       advent.data = r;
       advent.premiumChanged = true;
       renderAdvent(r.today);
-      confetti(); buzz("heavy"); notify("success");
-      toast(`+${r.reward} ${daysWord(r.reward)} Premium`);
+      showReveal(r);
       paintAdventFab();
       try { state.me = await api("/api/me"); } catch (e) {}
     } catch (e) {
