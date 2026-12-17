@@ -17,6 +17,7 @@ from aiohttp.web_response import ContentCoding
 from sqlalchemy import func, select
 
 from . import rollypay
+from .advent import advent_state, open_today
 from .config import (AI_ENABLED, BOT_TOKEN, BOT_USERNAME, MEDIA_CACHE as CACHE, PORT, PRIVACY_URL, REF_BONUS_DAYS,
                      RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM, ROLLYPAY_SIGNING_SECRET, SUPPORT_URL, TERMS_URL,
                      TRIAL_DAYS, WEBAPP_DIR)
@@ -200,6 +201,19 @@ async def api_trial(request: web.Request):
             return web.json_response({"error": "unavailable"}, status=409)
         await s.commit()
         return web.json_response(await me_payload(s, u, uid))
+
+
+async def api_advent(request: web.Request):
+    async with Session() as s:
+        return web.json_response(await advent_state(s, request["uid"]))
+
+
+async def api_advent_open(request: web.Request):
+    uid = request["uid"]
+    async with Session() as s:
+        res = await open_today(s, uid)
+    code = {"ok": 200, "already": 409, "closed": 409, "unavailable": 403}[res["status"]]
+    return web.json_response(res if code == 200 else {"error": res["status"]}, status=code)
 
 
 async def api_settings(request: web.Request):
@@ -603,6 +617,8 @@ async def start_web(bot: Bot) -> web.AppRunner:
     app.router.add_get("/api/me", api_me)
     app.router.add_get("/api/avatar", api_avatar)
     app.router.add_post("/api/trial", api_trial)
+    app.router.add_get("/api/advent", api_advent)
+    app.router.add_post("/api/advent/open", api_advent_open)
     app.router.add_post("/api/settings", api_settings)
     app.router.add_get("/api/search", api_search)
     app.router.add_get("/api/important", api_important)

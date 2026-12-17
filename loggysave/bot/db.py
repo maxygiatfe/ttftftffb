@@ -189,6 +189,20 @@ class Promo(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
+class AdventClaim(Base):
+    """Открытая дверца адвент-календаря: одна на пользователя в день и год."""
+
+    __tablename__ = "advent_claims"
+    __table_args__ = (UniqueConstraint("user_id", "year", "day", name="uq_advent_user_day"),)
+
+    id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    year: Mapped[int] = mapped_column(Integer)
+    day: Mapped[int] = mapped_column(Integer)
+    days: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
 class UserPromo(Base):
     """Промокод, который пользователь применил и ещё не использовал."""
 
