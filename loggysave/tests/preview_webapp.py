@@ -45,10 +45,10 @@ MESSAGES = [
 ]
 ME = {"id": 42, "name": "Александр", "username": "alex_example", "premium": True,
       "connected": True, "forever": False, "until": (NOW + timedelta(days=25)).isoformat(),
-      "bot": "LoggySaveapp", "trial": {"available": False, "days": 3}, "ai_enabled": True,
+      "bot": "LoggySavebot", "trial": {"available": False, "days": 3}, "ai_enabled": True,
       "settings": {"notify_deleted": True, "notify_edited": True, "autoreply_on": False, "autoreply_text": True, "ai_on": False},
       "stats": {"saved": 2847, "deleted": 124, "edits": 38, "bookmarks": 12},
-      "referral": {"link": "https://t.me/LoggySaveapp?start=ref_42", "bonus_per_invite": 7, "invited": 3, "paid": 1, "bonus_days": 7},
+      "referral": {"link": "https://t.me/LoggySavebot?start=ref_42", "bonus_per_invite": 7, "invited": 3, "paid": 1, "bonus_days": 7},
       "retention_days": 90, "links": {}}
 
 

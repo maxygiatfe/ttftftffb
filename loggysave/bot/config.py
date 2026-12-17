@@ -8,7 +8,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
-BOT_USERNAME = os.getenv("BOT_USERNAME", "LoggySaveapp")
+BOT_USERNAME = os.getenv("BOT_USERNAME", "LoggySavebot")
 ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x}
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
 

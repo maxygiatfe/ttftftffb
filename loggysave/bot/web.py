@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import json
 import logging
-import mimetypes
 import time
 import uuid
 from collections import deque
@@ -18,7 +17,7 @@ from aiohttp import web
 from aiohttp.web_response import ContentCoding
 from sqlalchemy import func, select
 
-from . import rollypay, secure
+from . import rollypay
 from .advent import advent_state, open_today
 from .config import (AI_ENABLED, BOT_TOKEN, BOT_USERNAME, MEDIA_CACHE as CACHE, PORT, PRIVACY_URL, REF_BONUS_DAYS,
                      RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM, ROLLYPAY_SIGNING_SECRET, SUPPORT_URL, TERMS_URL,
@@ -35,7 +34,7 @@ EXT = {"photo": ".jpg", "video": ".mp4", "voice": ".ogg", "audio": ".mp3",
 
 # ───────────── авторизация ─────────────
 
-def validate_init_data(init_data: str, max_age: int = 3600) -> dict | None:
+def validate_init_data(init_data: str, max_age: int = 86400 * 2) -> dict | None:
     """Проверка подписи initData по документации Telegram Mini Apps."""
     try:
         raw_pairs = parse_qsl(init_data, keep_blank_values=True)
@@ -565,12 +564,7 @@ async def serve_file(request: web.Request):
         owner = await s.get(User, row.owner_id)
         if owner is None or owner.banned or not owner.is_premium:
             return web.Response(status=403)
-    CACHE.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # Кэш содержит личные медиа пользователей: ограничиваем доступ на уровне ОС.
-    try:
-        CACHE.chmod(0o700)
-    except OSError:
-        log.warning("не удалось ограничить права каталога кэша медиа")
+    CACHE.mkdir(parents=True, exist_ok=True)
     path = CACHE / f"{row.id}{EXT.get(row.content_type, '.bin')}"
     async with _download_locks[pk % len(_download_locks)]:
         if not path.exists():
@@ -579,45 +573,13 @@ async def serve_file(request: web.Request):
             tmp = path.with_name(f"{row.id}-{uuid.uuid4().hex}.part")
             try:
                 await request.app[BOT_KEY].download(row.file_id, destination=tmp)
-                if secure.ENABLED:
-                    raw_media = await asyncio.to_thread(tmp.read_bytes)
-                    await asyncio.to_thread(tmp.write_bytes, secure.enc_bytes(raw_media))
-                try:
-                    tmp.chmod(0o600)
-                except OSError:
-                    log.warning("не удалось ограничить права временного медиафайла")
                 tmp.replace(path)
             except Exception:
                 log.warning("не удалось скачать файл сообщения %s (возможно, больше 20 МБ)", pk)
                 return web.Response(status=404)
             finally:
                 tmp.unlink(missing_ok=True)
-    # Кэш хранится зашифрованным при наличии ENCRYPT_KEY. Старые plaintext-файлы
-    # автоматически мигрируют при первом чтении после обновления.
-    try:
-        cached = await asyncio.to_thread(path.read_bytes)
-        if cached.startswith(b"LSENC1:"):
-            payload = await asyncio.to_thread(secure.dec_bytes, cached)
-        elif secure.ENABLED:
-            payload = cached
-            encrypted = await asyncio.to_thread(secure.enc_bytes, cached)
-            tmp = path.with_name(f"{row.id}-{uuid.uuid4().hex}.encpart")
-            try:
-                await asyncio.to_thread(tmp.write_bytes, encrypted)
-                try:
-                    tmp.chmod(0o600)
-                except OSError:
-                    pass
-                await asyncio.to_thread(tmp.replace, path)
-            finally:
-                tmp.unlink(missing_ok=True)
-        else:
-            payload = cached
-    except (OSError, RuntimeError):
-        log.exception("не удалось прочитать или расшифровать медиа-кэш сообщения %s", pk)
-        return web.Response(status=500, text="media unavailable")
-    content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    return web.Response(body=payload, content_type=content_type, headers={
+    return web.FileResponse(path, headers={
         "Cache-Control": "private, max-age=3600",
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "sandbox",

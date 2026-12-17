@@ -207,7 +207,7 @@
 
   // ───── состояние и вкладки ─────
   const state = {
-    bot: "LoggySaveapp", me: null, tab: "chats",
+    bot: "LoggySavebot", me: null, tab: "chats",
     chats: [], chatsLoaded: false, chatsStamp: null,
     cur: null, msgs: [], more: false, stamp: null, detached: false, timer: null,
     gToken: 0, cToken: 0, chatFilter: "all", messageFilter: "all", olderLoading: false, polling: false,
