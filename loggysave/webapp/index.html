@@ -7,10 +7,11 @@
 <title>LoggySave</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <meta name="theme-color" content="#241532">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='28' fill='%23241532'/%3E%3Cpath d='M25 30h50v34H47L31 76V64h-6z' fill='none' stroke='%23ffdb8d' stroke-width='8' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="icon" type="image/png" href="/static/img/logo-192.png">
+<link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
 <link rel="stylesheet" href="/static/style.css?v=app3">
 <link rel="stylesheet" href="/static/holiday.css?v=app6">
-<link rel="stylesheet" href="/static/festive.css?v=3">
+<link rel="stylesheet" href="/static/festive.css?v=4">
 </head>
 <body>
 <canvas id="snow" aria-hidden="true"></canvas>
@@ -21,7 +22,7 @@
     <header class="bar">
       <div class="garland" aria-hidden="true"></div>
       <div class="top">
-        <h1>Чаты</h1>
+        <img class="logo" src="/static/img/logo.webp" alt="" width="30" height="30"><h1>Чаты</h1>
         <span id="ny"></span>
         <span id="connection" class="pill">Подключение…</span>
       </div>
@@ -36,7 +37,7 @@
 
   <section id="v-search" class="view tab" data-tab="search">
     <header class="bar">
-      <div class="top"><h1>Поиск</h1></div>
+      <div class="top"><img class="logo" src="/static/img/logo.webp" alt="" width="30" height="30"><h1>Поиск</h1></div>
       <div class="field"><input id="gq" type="search" placeholder="Поиск по тексту сообщений" aria-label="Поиск по сообщениям" autocomplete="off"></div>
     </header>
     <div id="gres" class="scroll"></div>
@@ -44,14 +45,14 @@
 
   <section id="v-important" class="view tab" data-tab="important">
     <header class="bar">
-      <div class="top"><h1>Важные</h1></div>
+      <div class="top"><img class="logo" src="/static/img/logo.webp" alt="" width="30" height="30"><h1>Важные</h1></div>
     </header>
     <div id="imp" class="scroll"></div>
   </section>
 
   <section id="v-profile" class="view tab" data-tab="profile">
     <header class="bar">
-      <div class="top"><h1>Профиль</h1></div>
+      <div class="top"><img class="logo" src="/static/img/logo.webp" alt="" width="30" height="30"><h1>Профиль</h1></div>
     </header>
     <div id="prof" class="scroll"></div>
   </section>

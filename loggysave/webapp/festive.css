@@ -50,6 +50,8 @@
 .msg.out{box-shadow:0 4px 14px #06241c40,inset 0 1px 0 #ffffff1c}
 .msg.deleted{box-shadow:inset 2px 0 0 #f5a0b6,0 4px 14px #00000026}
 
+.logo{width:30px;height:30px;flex:none;border-radius:9px;filter:drop-shadow(0 2px 7px #7a5cff59)}
+
 /* ── компактная шапка: без слоганов, заголовок и фильтры ближе друг к другу ── */
 .view.tab .bar{padding:12px 16px 10px;background:linear-gradient(180deg,#2b1c3af2,#201431ee)}
 .view.tab .garland{height:30px;background-size:auto 30px;margin:-12px -16px 8px}
