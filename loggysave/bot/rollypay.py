@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import time
 import uuid
 
 import aiohttp
@@ -55,10 +56,18 @@ async def get_payment(payment_id: str) -> dict:
     return await _call("GET", f"/payments/{payment_id}")
 
 
-def verify_signature(body: bytes, timestamp: str, signature: str, secret: str | None = None) -> bool:
-    """HMAC-SHA256 от строки «timestamp.body» с ключом signing_secret (по документации RollyPay)."""
+def verify_signature(body: bytes, timestamp: str, signature: str, secret: str | None = None,
+                     max_skew_seconds: int = 300) -> bool:
+    """Проверяет свежесть timestamp и HMAC-SHA256(timestamp + "." + body)."""
     secret = ROLLYPAY_SIGNING_SECRET if secret is None else secret
     if not secret or not timestamp or not signature:
+        return False
+    # Защита от повторного воспроизведения старого корректно подписанного запроса.
+    try:
+        ts = int(timestamp)
+    except (TypeError, ValueError):
+        return False
+    if abs(time.time() - ts) > max_skew_seconds:
         return False
     expected = hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature.strip().lower())

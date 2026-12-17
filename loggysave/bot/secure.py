@@ -41,3 +41,24 @@ def dec(value: str | None) -> str | None:
         _warned = True
         log.error("Не удаётся расшифровать записи: ENCRYPT_KEY не задан или не совпадает с тем, которым писали данные")
     return UNREADABLE
+
+
+_BYTES_PREFIX = b"LSENC1:"
+
+def enc_bytes(value: bytes) -> bytes:
+    """Шифрует бинарные данные для временного файлового кэша, если ключ настроен."""
+    if _f is None:
+        return value
+    return _BYTES_PREFIX + _f.encrypt(value)
+
+
+def dec_bytes(value: bytes) -> bytes:
+    """Расшифровывает кэш. Незашифрованные файлы поддерживаются для миграции старого кэша."""
+    if not value.startswith(_BYTES_PREFIX):
+        return value
+    if _f is None:
+        raise RuntimeError("Для чтения зашифрованного медиа нужен исходный ENCRYPT_KEY")
+    try:
+        return _f.decrypt(value[len(_BYTES_PREFIX):])
+    except InvalidToken as exc:
+        raise RuntimeError("Не удалось расшифровать медиа-кэш: ENCRYPT_KEY не совпадает") from exc
