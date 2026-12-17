@@ -151,19 +151,25 @@
     if (isIntersecting) { avatarObserver.unobserve(target); target._loadPhoto?.(); }
   }), { rootMargin: "60px" });
   function drainAvatars() {
-    while (avatarActive < 3 && avatarQueue.length) {
-      const { id, resolve } = avatarQueue.shift();
+    while (avatarActive < 4 && avatarQueue.length) {
+      const job = avatarQueue.shift();
       avatarActive++;
       (async () => {
-        let url = null;
+        let url = null, retry = false;
         try {
-          const r = await fetch("/api/avatar?chat_id=" + encodeURIComponent(id), {
-            headers: { "X-Init-Data": AUTH }, signal: AbortSignal.timeout(15000),
+          const r = await fetch("/api/avatar?chat_id=" + encodeURIComponent(job.id), {
+            headers: { "X-Init-Data": AUTH }, signal: AbortSignal.timeout(20000),
           });
           if (r.ok && r.headers.get("Content-Type")?.startsWith("image/")) url = URL.createObjectURL(await r.blob());
-        } catch (e) {}
-        resolve(url);
+          else retry = r.status >= 500 || r.status === 429;
+        } catch (e) { retry = true; }
         avatarActive--;
+        if (!url && retry && (job.tries = (job.tries || 0) + 1) <= 3) {
+          setTimeout(() => { avatarQueue.push(job); drainAvatars(); }, 1500 * job.tries);
+        } else {
+          if (!url && retry) avatarCache.delete(job.id); // позже, при следующем показе, попробуем снова
+          job.resolve(url);
+        }
         drainAvatars();
       })();
     }
