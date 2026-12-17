@@ -868,9 +868,9 @@
 
   // ───── старт ─────
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") goBack();
+    if (e.key === "Escape") { if ($("#advent.on")) closeAdvent(); else goBack(); }
     if (e.key !== "Tab") return;
-    const modal = $("#lightbox.on") || $("#sheet.on");
+    const modal = $("#advent.on") || $("#lightbox.on") || $("#sheet.on");
     if (!modal) return;
     const controls = [...modal.querySelectorAll("button, a, input, [tabindex='0']")].filter((el) => !el.disabled);
     const first = controls[0], last = controls[controls.length - 1];
@@ -883,6 +883,102 @@
   });
   setChatVisible(false);
   skeleton($("#list"), 5);
+
+  // ---------- Адвент-календарь ----------
+  const advent = { data: null, busy: false };
+  const MONTH_NOUN = "декабря";
+  const daysWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? "день" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "дня" : "дней");
+
+  async function loadAdvent() {
+    try { advent.data = await api("/api/advent"); } catch (e) { advent.data = null; }
+    paintAdventFab();
+  }
+  function paintAdventFab() {
+    const fab = $("#advent-fab"), d = advent.data;
+    if (!d || !d.enabled || !d.today) { fab.hidden = true; return; }
+    const ready = d.doors.some((x) => x.state === "today");
+    fab.hidden = false;
+    fab.classList.toggle("ready", ready);
+    $("#advent-hint").textContent = ready ? "Открыть" : "Завтра новый";
+  }
+  function doorEl(d, justOpened) {
+    const label = d.state === "opened" ? `${d.day} декабря, открыто, +${d.reward}` : `${d.day} декабря`;
+    const el = h("button", { class: "door " + d.state + (justOpened === d.day ? " pop" : ""), type: "button", "aria-label": label },
+      h("span", { class: "n" }, String(d.day)),
+      h("span", { class: "r" }, d.state === "opened" ? "+" + d.reward : d.state === "today" ? "🎁" : d.reward > 1 ? "✦" : ""));
+    el.onclick = () => {
+      if (d.state === "today") return openToday();
+      buzz("light");
+      toast(d.state === "opened" ? "Подарок уже забран" : d.state === "missed" ? "Этот день пропущен" : `Эта дверца откроется ${d.day} ${MONTH_NOUN}`);
+    };
+    return el;
+  }
+  function renderAdvent(justOpened) {
+    const d = advent.data, box = $("#advent");
+    if (!d) return;
+    const ready = d.doors.some((x) => x.state === "today");
+    box.replaceChildren(
+      h("button", { class: "sheet-close", onclick: closeAdvent, "aria-label": "Закрыть" }, "Закрыть"),
+      h("div", { class: "adv-head" },
+        h("h3", {}, "Адвент-календарь"),
+        h("p", {}, `Открыто ${d.opened} из ${d.doors.filter((x) => x.day <= 31).length} · получено ${d.total_days} ${daysWord(d.total_days)} Premium`)),
+      h("div", { class: "doors" }, ...d.doors.map((x) => doorEl(x, justOpened))),
+      ready ? h("button", { class: "cta adv-cta", onclick: openToday }, "Открыть сегодняшний подарок")
+            : h("p", { class: "adv-note" }, "Сегодняшний подарок уже забран. Новая дверца — завтра."));
+  }
+  function openAdvent() {
+    if (!advent.data) return;
+    advent.focus = document.activeElement;
+    renderAdvent();
+    $("#advent").inert = false;
+    $("#advent").classList.add("on"); $("#advent-bg").classList.add("on");
+    buzz("light");
+    const b = $("#advent button.cta, #advent .door.today") || $("#advent button");
+    if (b) b.focus();
+  }
+  function closeAdvent() {
+    $("#advent").classList.remove("on"); $("#advent-bg").classList.remove("on");
+    $("#advent").inert = true;
+    if (advent.focus && advent.focus.isConnected) advent.focus.focus();
+    if (advent.premiumChanged) { advent.premiumChanged = false; if (state.tab === "profile") setTab("profile", true); }
+  }
+  function confetti() {
+    if (reduceMotion.matches) return;
+    const box = $("#advent"), colors = ["#ffd166", "#ff6b8b", "#7ad7f0", "#b69cff", "#fff"];
+    const wrap = h("div", { class: "confetti", "aria-hidden": "true" });
+    for (let i = 0; i < 36; i++) {
+      const p = h("i", {});
+      p.style.cssText = `left:${50 + (Math.random() - .5) * 20}%;background:${colors[i % colors.length]};--dx:${(Math.random() - .5) * 320}px;--dy:${-120 - Math.random() * 200}px;--r:${Math.random() * 720}deg;animation-delay:${Math.random() * .12}s`;
+      wrap.append(p);
+    }
+    box.append(wrap);
+    setTimeout(() => wrap.remove(), 1600);
+  }
+  async function openToday() {
+    if (advent.busy) return;
+    advent.busy = true;
+    try {
+      const r = await post("/api/advent/open");
+      advent.data = r;
+      advent.premiumChanged = true;
+      renderAdvent(r.today);
+      confetti(); buzz("heavy"); notify("success");
+      toast(`+${r.reward} ${daysWord(r.reward)} Premium`);
+      paintAdventFab();
+      try { state.me = await api("/api/me"); } catch (e) {}
+    } catch (e) {
+      const code = e.data && e.data.error;
+      toast(code === "already" ? "Сегодня уже открыто" : code === "unavailable" ? "Сначала запустите бота" : "Не получилось открыть, попробуйте позже");
+      loadAdvent().then(() => { if ($("#advent").classList.contains("on")) renderAdvent(); });
+    } finally { advent.busy = false; }
+  }
+  $("#advent-fab").addEventListener("click", openAdvent);
+  $("#advent-bg").addEventListener("click", closeAdvent);
+  let adventDay = 0;
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && advent.data && advent.data.today && new Date().getDate() !== adventDay) { adventDay = new Date().getDate(); loadAdvent(); }
+  });
+
   (async function init() {
     try {
       state.me = await api("/api/me");
@@ -890,6 +986,7 @@
       $("#connection").textContent = state.me.connected ? "Подключён" : "Не подключён";
       $("#connection").classList.toggle("ok", state.me.connected);
       setTab("chats", true);
+      adventDay = new Date().getDate(); loadAdvent();
       state.timer = setInterval(tick, 8000);
     } catch (e) {
       $("#tabbar").style.display = "none";

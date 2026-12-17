@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
 <link rel="stylesheet" href="/static/style.css?v=app3">
 <link rel="stylesheet" href="/static/holiday.css?v=app6">
-<link rel="stylesheet" href="/static/festive.css?v=4">
+<link rel="stylesheet" href="/static/festive.css?v=5">
 </head>
 <body>
 <canvas id="snow" aria-hidden="true"></canvas>
@@ -101,12 +101,18 @@
     </div>
   </section>
 
+  <button id="advent-fab" type="button" hidden aria-label="Адвент-календарь">
+    <svg class="star" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff3b0"/><stop offset="1" stop-color="#f0a21a"/></linearGradient></defs><path d="M24 4l5.4 11.6 12.6 1.6-9.3 8.7 2.4 12.5L24 32l-11.1 6.4 2.4-12.5L6 17.2l12.6-1.6z" fill="url(#sg)" stroke="#b36b00" stroke-width="1.5" stroke-linejoin="round"/><circle cx="19.5" cy="22" r="1.6" fill="#5b3300"/><circle cx="28.5" cy="22" r="1.6" fill="#5b3300"/><path d="M20 27q4 3.2 8 0" fill="none" stroke="#5b3300" stroke-width="1.6" stroke-linecap="round"/></svg>
+    <span class="txt"><b>Адвент</b><small id="advent-hint">Открыть</small></span><i class="dot"></i>
+  </button>
+  <div id="advent-bg"></div>
+  <div id="advent" role="dialog" aria-label="Адвент-календарь" aria-modal="true" inert></div>
   <div id="sheet-bg"></div>
   <div id="sheet" role="dialog" aria-label="Действия с сообщением" aria-modal="true" inert></div>
   <div id="lightbox" role="dialog" aria-label="Просмотр фото" aria-modal="true" inert></div>
   <div id="toast" role="status" aria-live="polite"></div>
 </main>
 <script src="/static/winter.js?v=app3"></script>
-<script src="/static/app.js?v=app8"></script>
+<script src="/static/app.js?v=app9"></script>
 </body>
 </html>

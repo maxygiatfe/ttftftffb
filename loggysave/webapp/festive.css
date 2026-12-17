@@ -65,3 +65,75 @@
 @media(max-width:360px){.view.tab .bar{padding-left:15px;padding-right:15px}.view.tab .garland{margin-left:-15px;margin-right:-15px}}
 
 @media(prefers-reduced-motion:reduce){.garland::before,.garland::after{animation:none;opacity:.7}}
+
+/* ---- Снег лежит на кнопках ---- */
+#tabbar{overflow:visible}
+#tabbar::before{content:"";position:absolute;left:14px;right:14px;top:-8px;height:16px;pointer-events:none;z-index:2;
+  background:
+    radial-gradient(9px 7px at 6% 70%,#fff 0 60%,#fff0 100%),radial-gradient(13px 9px at 17% 62%,#fff 0 62%,#fff0 100%),
+    radial-gradient(8px 6px at 29% 75%,#fff 0 60%,#fff0 100%),radial-gradient(14px 9px at 42% 60%,#fff 0 62%,#fff0 100%),
+    radial-gradient(10px 7px at 55% 72%,#fff 0 60%,#fff0 100%),radial-gradient(15px 10px at 69% 60%,#fff 0 62%,#fff0 100%),
+    radial-gradient(9px 7px at 82% 72%,#fff 0 60%,#fff0 100%),radial-gradient(12px 8px at 94% 64%,#fff 0 62%,#fff0 100%),
+    linear-gradient(#fff,#fff) 0 11px/100% 5px no-repeat;
+  filter:drop-shadow(0 2px 2px #1a0b3a66);border-radius:8px}
+.cta::before,.filter.on::before{content:"";position:absolute;left:8%;right:8%;top:0;height:6px;pointer-events:none;
+  background:radial-gradient(7px 5px at 8% 0,#fff 0 70%,#fff0 100%),radial-gradient(10px 6px at 30% 0,#fff 0 70%,#fff0 100%),
+    radial-gradient(8px 5px at 55% 0,#fff 0 70%,#fff0 100%),radial-gradient(11px 6px at 78% 0,#fff 0 70%,#fff0 100%),
+    radial-gradient(6px 4px at 94% 0,#fff 0 70%,#fff0 100%);opacity:.95}
+.item{background-image:radial-gradient(10px 4px at 12% 0,#ffffffd9 0 70%,#fff0 100%),radial-gradient(14px 5px at 38% 0,#ffffffd9 0 70%,#fff0 100%),radial-gradient(9px 4px at 71% 0,#ffffffd9 0 70%,#fff0 100%)}
+
+/* ---- Адвент: кнопка ---- */
+#advent-fab{position:absolute;z-index:19;right:14px;bottom:calc(98px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:8px;
+  padding:6px 14px 6px 8px;border-radius:999px;border:1px solid #ffffff55;color:#fff;font:inherit;cursor:pointer;
+  background:linear-gradient(120deg,#ffffff2e,transparent 60%),linear-gradient(140deg,#c93a56e6,#7a2a8fe6);
+  box-shadow:0 8px 22px #1a0b3a88,inset 0 1px 0 #ffffff77;transition:transform .2s,opacity .2s}
+#advent-fab[hidden]{display:none}
+#advent-fab:active{transform:scale(.95)}
+#app.in-chat #advent-fab{opacity:0;pointer-events:none;transform:translateY(20px)}
+#advent-fab .star{width:34px;height:34px;filter:drop-shadow(0 2px 4px #0006);transform-origin:50% 60%}
+#advent-fab .txt{display:flex;flex-direction:column;line-height:1.15;text-align:left}
+#advent-fab b{font-size:14px}#advent-fab small{font-size:11px;color:#ffe9b8}
+#advent-fab .dot{display:none;position:absolute;top:-2px;right:-2px;width:12px;height:12px;border-radius:50%;background:#ffd166;border:2px solid #fff}
+#advent-fab.ready .dot{display:block;animation:advPulse 1.6s infinite}
+#advent-fab.ready .star{animation:starWob 2.4s ease-in-out infinite}
+@keyframes advPulse{0%{box-shadow:0 0 0 0 #ffd166aa}100%{box-shadow:0 0 0 12px #ffd16600}}
+@keyframes starWob{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(8deg) scale(1.08)}}
+
+/* ---- Адвент: окно ---- */
+#advent-bg{position:absolute;inset:0;z-index:52;background:rgba(10,4,24,.6);opacity:0;pointer-events:none;transition:opacity .25s}
+#advent-bg.on{opacity:1;pointer-events:auto}
+#advent{position:absolute;z-index:53;left:0;right:0;bottom:0;max-height:88%;overflow-y:auto;overflow-x:hidden;transform:translateY(105%);transition:transform .32s cubic-bezier(.2,.8,.2,1);
+  padding:22px 16px calc(20px + env(safe-area-inset-bottom));border-radius:26px 26px 0 0;border:1px solid #ffffff40;border-bottom:0;
+  background:linear-gradient(135deg,#ffffff19,transparent 55%),linear-gradient(160deg,#3f2656f2,#1d1030f7);box-shadow:0 -14px 50px #0c06186a;
+  backdrop-filter:blur(24px) saturate(170%);-webkit-backdrop-filter:blur(24px) saturate(170%)}
+#advent.on{transform:none}
+#advent::before{content:"";position:absolute;left:18px;right:18px;top:-1px;height:10px;pointer-events:none;
+  background:radial-gradient(12px 8px at 8% 0,#fff 0 70%,#fff0 100%),radial-gradient(16px 9px at 30% 0,#fff 0 70%,#fff0 100%),radial-gradient(12px 8px at 55% 0,#fff 0 70%,#fff0 100%),radial-gradient(17px 9px at 80% 0,#fff 0 70%,#fff0 100%)}
+#advent .sheet-close{position:absolute;top:12px;right:14px}
+.adv-head h3{margin:6px 0 4px;font-size:21px;letter-spacing:-.4px;color:#fff}
+.adv-head p{margin:0 0 14px;font-size:13px;color:#d9c7ec}
+.doors{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.door{position:relative;aspect-ratio:1;border-radius:14px;border:1px solid #ffffff2a;color:#fff;font:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer;
+  background:linear-gradient(150deg,#ffffff14,#ffffff05);overflow:hidden}
+.door .n{font-size:17px;font-weight:700}.door .r{font-size:11px;min-height:13px;color:#ffe9b8}
+.door.locked{opacity:.55}
+.door.missed{opacity:.35}.door.missed .n{text-decoration:line-through}
+.door.opened{background:linear-gradient(150deg,#2e8f5acc,#1d5b3ccc);border-color:#7be0a766}
+.door.opened .n::after{content:" ✓";font-size:12px}
+.door.today{background:linear-gradient(150deg,#e0455f,#a52a55);border-color:#ffd166;box-shadow:0 0 0 2px #ffd16688,0 6px 18px #e0455f66;animation:doorPulse 1.8s ease-in-out infinite}
+.door.today::before,.door.today::after{content:"";position:absolute;background:#ffd166cc;pointer-events:none}
+.door.today::before{left:0;right:0;top:50%;height:4px;transform:translateY(-50%)}
+.door.today::after{top:0;bottom:0;left:50%;width:4px;transform:translateX(-50%)}
+.door.today .n,.door.today .r{position:relative;z-index:1;text-shadow:0 1px 3px #0008}
+.door.pop{animation:doorPop .6s cubic-bezier(.2,1.4,.3,1)}
+@keyframes doorPulse{50%{transform:scale(1.06)}}
+@keyframes doorPop{0%{transform:scale(.6) rotate(-8deg)}100%{transform:none}}
+.adv-cta{width:100%;margin-top:16px}
+.adv-note{text-align:center;margin:16px 0 0;font-size:13px;color:#d9c7ec}
+.confetti{position:absolute;left:0;right:0;top:50%;height:0;pointer-events:none}
+.confetti i{position:absolute;width:8px;height:12px;border-radius:2px;animation:conf 1.3s ease-out forwards}
+@keyframes conf{to{transform:translate(var(--dx),var(--dy)) rotate(var(--r));opacity:0}}
+@media(min-width:700px){#advent{left:20px;right:20px}}
+@media(prefers-reduced-motion:reduce){#advent-fab.ready .star,#advent-fab.ready .dot,.door.today,.door.pop{animation:none}#advent{transition:none}}
+#sheet:not(.on){visibility:hidden;transition:transform .3s,visibility 0s .3s}
+#tabbar::before{background-size:auto,auto,auto,auto,auto,auto,auto,auto,100% 4px;background-position:0 0,0 0,0 0,0 0,0 0,0 0,0 0,0 0,0 11px;filter:drop-shadow(0 2px 1.5px #1a0b3a55)}
