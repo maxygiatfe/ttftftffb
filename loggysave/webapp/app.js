@@ -6,8 +6,8 @@
     try { tg.setHeaderColor("#1c2444"); tg.setBackgroundColor("#1c2444"); } catch (e) {}
     try { tg.disableVerticalSwipes(); } catch (e) {}  // чтобы скролл чата не сворачивал мини-апп
   }
-  const buzz = (k) => { try { tg && tg.HapticFeedback.impactOccurred(k || "light"); } catch (e) {} };
-  const notify = (k) => { try { tg && tg.HapticFeedback.notificationOccurred(k); } catch (e) {} };
+  const buzz = (k) => { try { !looks.quiet && tg && tg.HapticFeedback.impactOccurred(k || "light"); } catch (e) {} };
+  const notify = (k) => { try { !looks.quiet && tg && tg.HapticFeedback.notificationOccurred(k); } catch (e) {} };
   const AUTH = (tg && tg.initData) || "";
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => Array.from(document.querySelectorAll(s));
@@ -102,6 +102,7 @@
     for (const c of name || "?") x = (x * 31 + c.charCodeAt(0)) % 360;
     const [hue, sat] = AVATAR_PALETTE[x % AVATAR_PALETTE.length];
     el.classList.remove("has-photo");
+    el.style.setProperty("--glow", `hsl(${hue} 90% 68% / .28)`);
     el.style.background = `hsl(${hue} ${sat}% 21%)`;
     el.style.color = `hsl(${hue} 72% 82%)`;
     el.textContent = initials(name);
@@ -221,13 +222,45 @@
       <path fill="url(#lid)" d="M507 148Q513 126 538 126Q565 126 562 169Q535 176 510 173Z M599 156Q595 90 648 107L662 142Q625 149 602 161Z"/>
       <path fill="#381526" d="M511 151Q533 172 560 151Q539 181 511 151M601 140Q623 151 655 123Q635 159 601 140"/>
     </g>
-    <g class="fox-love" fill="#ff5574" stroke="#fff1d5" stroke-width="4"><path d="M352 175C309 152 338 127 352 145C370 121 397 150 352 175Z"/></g>
+    <g class="woven">
+      <path fill="#343ca2" stroke="#151b66" stroke-width="3" d="M532 229Q579 216 610 230Q642 211 667 228L674 247Q646 240 616 253L575 253L565 243L535 245Z"/>
+      <path d="M541 231L553 238L562 229L573 237L581 229L592 236L600 232M635 229L644 235L653 226L665 233" stroke="#ffc777" stroke-width="4" fill="none"/>
+      <path d="M549 242Q581 237 600 245M630 241Q651 232 669 238" fill="none" stroke="#969fff" stroke-width="3"/>
+      <circle cx="622" cy="254" r="18" fill="#ffb535" stroke="#853a0d" stroke-width="3"/>
+      <path fill="#fff3ac" d="M622 238L626 250L637 254L626 258L622 270L618 258L607 254L618 250Z"/>
+    </g>
+    <g class="nap" fill="none" stroke="#d7faff" stroke-width="5" stroke-linejoin="round">
+      <path d="M710 119h16l-16 17h17M728 82h24l-24 25h25"/>
+    </g>
+    <g class="wake" fill="none" stroke="#ffe697" stroke-width="6">
+      <path d="M434 110l-20-10M443 94l-13-19M425 125h-18"/>
+    </g>
+    <g class="play" stroke="#f4ffff" fill="none" stroke-width="3.5">
+      <path d="M439 132v42m-18-32 36 22m-36 0 36-22M431 137l8 7 8-7M431 169l8-7 8 7"/>
+    </g>
+    <g transform="translate(390 0)"><g class="fox-love" fill="#ff5574" stroke="#fff1d5" stroke-width="4"><path d="M352 175C309 152 338 127 352 145C370 121 397 150 352 175Z"/></g></g>
   </svg>`;
   $("#cover").append(foxTap);
+  for(let i=0;i<14;i++){
+    const u=((i%7)+.5)/7;
+    const drop=Math.round(1+47*u*(1-u));
+    $(".garland").append(h("i",{style:`left:${(i+.5)*100/14}%;top:${drop}px;--delay:-${(i*1.73)%4}s`}));
+  }
+  function sparks(host,count){
+    if(looks.still || reduceMotion.matches)return;
+    const burst=h("div",{class:"sparks","aria-hidden":"true"});
+    for(let i=0;i<count;i++){
+      const a=i*2*Math.PI/count, dist=42+(i%4)*13;
+      burst.append(h("i",{style:`--dx:${Math.cos(a)*dist}px;--dy:${Math.sin(a)*dist-22}px;--lag:${i%5*29}ms`}));
+    }
+    host.append(burst);
+    setTimeout(()=>burst.remove(),1400);
+  }
   foxTap.onclick = () => {
     if (foxTap.classList.contains("happy")) return;
     buzz("light");
     foxTap.classList.add("happy");
+    sparks(foxTap,10);
     setTimeout(() => foxTap.classList.remove("happy"), 1000);
   };
 
@@ -267,18 +300,19 @@
         </g>
       </g>
       ${gift ? `<rect x="49" y="168" width="142" height="51" rx="10" fill="url(#${id}box)" stroke="#791444" stroke-width="3"/>
-        <rect x="42" y="156" width="156" height="21" rx="6" fill="#ff5268" stroke="#95143b" stroke-width="3"/>
-        <path d="M109 156H131V219H109Z" fill="url(#${id}gold)"/>
+        <rect class="present-lid" x="42" y="156" width="156" height="21" rx="6" fill="#ff5268" stroke="#95143b" stroke-width="3"/>
+        <path d="M109 168H131V219H109Z" fill="url(#${id}gold)"/>
         <path d="M120 185C78 145 77 203 120 185C163 145 163 203 120 185Z" fill="#de7614" stroke="#ffdb55" stroke-width="7"/>` :
         `<path d="M120 155L131 176L155 180L138 197L142 220L120 209L98 220L102 197L85 180L109 176Z" fill="url(#${id}gold)" stroke="#ffef97" stroke-width="4"/>`}
       <g class="fox-paws" fill="#74342b" stroke="#481c28" stroke-width="3">
         <rect x="58" y="144" rx="13" width="31" height="26"/><rect x="151" y="144" rx="13" width="31" height="26"/>
       </g>
     </svg>`;
+    sparks(node,18);
     return node;
   }
   function celebratePremium(message) {
-    if (reduceMotion.matches) return toast(message);
+    if ((reduceMotion.matches || looks.still)) return toast(message);
     document.querySelector(".fox-notice")?.remove();
     const notice = h("div", {class:"fox-notice", role:"status"},
       foxReward(false), h("div", {}, h("b", {}, "Foxy Premium"), h("p", {}, message)));
@@ -322,6 +356,8 @@
     checkout.data = data;
     if (!data.plans.some(p=>p.code===checkout.selected)) checkout.selected = data.plans[0].code;
     $("#plus-discount").textContent = data.discount ? "Скидка " + data.discount + "%" : "Telegram Stars";
+    const timed=data.plans.filter(p=>p.days>0);
+    const best=timed.length>1 ? Math.min(...timed.map(p=>p.stars/p.days)) : null;
     $("#plan-list").replaceChildren(...data.plans.map(p=>h("button",{
       class:"plan-option","data-code":p.code,onclick:()=>{
         checkout.selected = p.code;
@@ -330,6 +366,8 @@
       }},
       h("span",{class:"radio-dot","aria-hidden":"true"}),
       h("b",{},p.title),
+      h("span",{class:"rate"+(p.days&&p.stars/p.days===best?" best":"")},
+        p.days ? (p.stars/p.days===best?"Лучшая цена · ":"")+"★ "+(p.stars/p.days).toLocaleString("ru-RU",{maximumFractionDigits:2})+" в день" : "Один платёж"),
       h("small",{},p.days ? p.days+" дн." : "Без срока"),
       h("span",{class:"plan-cost"},p.base>p.stars ? h("s",{},num(p.base)) : null,"★ "+num(p.stars)))));
   }
@@ -463,6 +501,8 @@
   const SHOW = {};
   function setTab(name, silent) {
     state.tab = name;
+    const target=$$(".tabbtn").findIndex(button=>button.dataset.go===name);
+    $("#tabbar").style.setProperty("--glide",Math.max(0,target)*100+"%");
     $$(".tab").forEach((el) => el.classList.toggle("on", el.dataset.tab === name));
     $$(".tabbtn").forEach((b) => b.classList.toggle("on", b.dataset.go === name));
     $$(".tab").forEach((el) => { el.inert = el.dataset.tab !== name; });
@@ -473,7 +513,7 @@
   $$(".tabbtn").forEach((b) => b.addEventListener("click", () => {
     if (state.tab === b.dataset.go) {
       const sc = $(`.tab[data-tab="${state.tab}"] .scroll`);
-      if (sc) sc.scrollTo({ top: 0, behavior: "smooth" });
+      if (sc) sc.scrollTo({ top: 0, behavior: looks.still || reduceMotion.matches ? "auto" : "smooth" });
       return buzz();
     }
     setTab(b.dataset.go);
@@ -509,6 +549,7 @@
             : "Подключите бота через «Автоматизация чатов» в настройках Telegram, и переписки появятся здесь."));
       return;
     }
+    items.sort((a,b)=>Number(pinned(b))-Number(pinned(a)));
     const hidePreview = preference("hide");
     items.forEach((c, i) => {
       const av = h("div", { class: "avatar" });
@@ -518,13 +559,19 @@
       const prev = hidePreview ? h("div",{class:"prev"},"Текст скрыт") : h("div", { class: "prev" + (last && last.deleted ? " del" : "") },
         last && last.out ? h("span", { class: "you" }, "Вы: ") : null,
         last && last.deleted ? "Удалено · " : null, preview(last));
-      const item = h("button", { class: "item", onclick: () => openChat(c) },
+      const item = h("button", { class: "item", onclick: () => openChat(c,null,state.chatFilter==="deleted"?"deleted":"all") },
         av,
         h("div", { class: "mid" },
           h("div", { class: "row" }, h("span", { class: "name" }, chatTitle(c)), h("span", { class: "time" }, last ? timeLabel(last.date) : "")),
           h("div", { class: "row" }, prev,
         c.deleted ? h("span", { class: "badge", title: "Сохранённые удалённые сообщения", "aria-label": `Удалено сообщений: ${c.deleted}` }, icon("trash"), String(c.deleted)) : null)));
 
+      if(pinned(c)){
+        item.classList.add("pinned");
+        const pin=$("#pin-chat svg").cloneNode(true);
+        pin.setAttribute("aria-label","Закреплено");
+        item.querySelector(".name").before(pin);
+      }
       box.append(item);
     });
   }
@@ -557,13 +604,14 @@
     currentBanner = slide;
     banners.forEach((card, i) => {
       const current = card === slide;
+      card.classList.toggle("snow-visible",current);
       dots[i].setAttribute("aria-current", String(current));
       card.querySelectorAll("button").forEach(button => button.tabIndex = current ? 0 : -1);
     });
   }
   function moveTo(slide, smooth = true) {
     if (slide.hidden) return;
-    rail.scrollTo({left: slide.offsetLeft, behavior: smooth && !reduceMotion.matches ? "smooth" : "auto"});
+    rail.scrollTo({left: slide.offsetLeft, behavior: smooth && !(reduceMotion.matches || looks.still) ? "smooth" : "auto"});
     setCurrent(slide);
   }
   dots.forEach((dot, i) => dot.addEventListener("click", () => moveTo(banners[i])));
@@ -1017,6 +1065,80 @@
     try { localStorage.setItem(prefKey(key), on ? "1" : "0"); }
     catch (e) { toast("Не удалось сохранить настройку на устройстве"); throw e; }
   }
+  const themes = [
+    ["winter","Зима","#1c2444","#a6bcff"],
+    ["berry","Закат","#381f36","#ffad85"],
+    ["pine","Хвоя","#103331","#75e4c4"]
+  ];
+  const looks = {theme:"winter",wall:"glow",large:false,quiet:false,still:false,wide:false,snow:true,magic:true,phase:"auto",pins:[]};
+  function skyTime(hour){
+    return hour<6 || hour>=22 ? "night" : hour<11 ? "morning" : hour<17 ? "day" : "evening";
+  }
+  function updateSky(){
+    const root=document.documentElement;
+    root.dataset.phase=looks.phase==="auto" ? skyTime(new Date().getHours()) : looks.phase;
+    root.classList.toggle("magic",looks.magic);
+  }
+  function applyLooks(){
+    updateSky();
+    const root=document.documentElement;
+    const palette=themes.find(t=>t[0]===looks.theme)||themes[0];
+    root.dataset.theme=palette[0];
+    root.dataset.wall=looks.wall;
+    root.classList.toggle("snow-on",looks.snow);
+    for(const k of ["large","still","wide"]) root.classList.toggle(k,!!looks[k]);
+    $("meta[name=theme-color]").content=palette[2];
+    try { tg?.setHeaderColor(palette[2]); tg?.setBackgroundColor(palette[2]); } catch {}
+  }
+  function saveLook(key,value){
+    looks[key]=value;
+    applyLooks();
+    try {localStorage.setItem(prefKey("looks"),JSON.stringify(looks));}
+    catch {toast("Настройки действуют до закрытия приложения");}
+  }
+  function snowLayer(){
+    return h("div",{class:"snowfall","aria-hidden":"true"},h("span",{}));
+  }
+  $("#v-chats").prepend(snowLayer());
+  for(const slide of banners) slide.querySelector("img").after(snowLayer());
+  function appearance(){
+    const panel=h("div",{class:"looks"});
+    function options(key,title,values){
+      const group=h("div",{class:"choices "+key,role:"group","aria-label":title});
+      for(const [id,label,base,accent] of values){
+        const button=h("button",{"aria-pressed":String(looks[key]===id),onclick:()=>{
+          saveLook(key,id);
+          for(const b of group.children)b.setAttribute("aria-pressed",String(b===button));
+          buzz();
+        }},base?h("i",{style:"--base:"+base+";--sample:"+accent}):null,label);
+        group.append(button);
+      }
+      panel.append(h("h3",{},title),group);
+    }
+    options("theme","Цвета",themes);
+    options("phase","Время суток",[["auto","Авто"],["morning","Утро"],["day","День"],["evening","Вечер"],["night","Ночь"]]);
+    options("wall","Фон переписки",[["glow","Сияние"],["sky","Звёзды"],["plain","Однотонный"]]);
+    panel.append(h("div",{class:"sample"},
+      h("span",{},"Встретимся у катка?"),h("span",{},"Да, в семь!")),
+      ...[["magic","Сияние и гирлянда"],["snow","Снег"],["large","Крупный текст сообщений"],["wide","Крупные фото в галерее"],["still","Меньше анимаций"],["quiet","Отключить вибрацию"]].map(
+        ([key,label])=>switchRow(label,null,looks[key],v=>saveLook(key,v))),
+      h("p",{class:"hint-line"},"Настройки сохраняются на этом устройстве."));
+    openSheet("Оформление",panel);
+    tg?.BackButton.show();
+  }
+  const pinned = c => looks.pins.includes(String(c.id));
+  function paintPin(c){
+    $("#pin-chat").setAttribute("aria-pressed",String(pinned(c)));
+    $("#pin-chat").setAttribute("aria-label",pinned(c)?"Открепить чат":"Закрепить чат");
+  }
+  $("#pin-chat").onclick=()=>{
+    if(!state.cur)return;
+    const c=state.cur, id=String(c.id);
+    saveLook("pins",pinned(c)?looks.pins.filter(x=>x!==id):[id,...looks.pins]);
+    paintPin(c);
+    if(state.chatsLoaded)renderList(false);
+    buzz();toast(pinned(c)?"Чат закреплён в архиве":"Чат откреплён");
+  };
   function privacyCard(me) {
     const clearSearch = () => {
       recent.clear();
@@ -1085,6 +1207,13 @@
       const time = short(rows[0]) + " — " + short(rows[rows.length-1]);
       plot.replaceChildren(h("div",{class:"period-total"},h("b",{},savedLabel(total)),h("small",{},time)),
         chart,detail);
+      if(total){
+        const peak=rows.reduce((a,b)=>count(a)>=count(b)?a:b);
+        const i=rows.indexOf(peak);
+        plot.append(h("button",{class:"peak",onclick:()=>{
+          choose(peak,i);chart.children[i].scrollIntoView({block:"nearest",inline:"center"});buzz();
+        }},h("span",{},"Пик · "+short(peak)),h("b",{},num(count(peak))+" сообщ."), "›"));
+      }
       if (zone && zone!==tz) plot.append(h("small",{class:"hint-line"},"Часовой пояс: "+zone));
       choose(rows[rows.length-1],rows.length-1);
       chart.scrollLeft=chart.scrollWidth;
@@ -1115,9 +1244,10 @@
     $("#profile-connection").classList.toggle("ok",me.connected);
     const status = me.forever ? "Навсегда" : me.premium && me.until ?
       "До " + fmtDate(me.until) : me.trial?.available ? "Бесплатно " + me.trial.days + " дн." : "Все тарифы";
-    cards.push(h("div",{class:"card account"},
-      h("div",{class:"sky"},h("img",{src:"/static/img/stargazer.webp",alt:""}),
-        h("div",{class:"identity"},av,h("b",{},me.name||"Без имени"),h("small",{},me.username?"@"+me.username:"ID "+me.id))),
+    cards.push(h("div",{class:"card account"+(me.premium?" golden":"")},
+      h("div",{class:"sky"},h("img",{src:"/static/img/stargazer.webp",alt:""}),snowLayer(),
+        h("div",{class:"identity"},me.premium?h("div",{class:"regalia"},av,
+          h("img",{class:"diadem",src:"/static/img/diadem.svg",alt:"Premium"})):av,h("b",{},me.name||"Без имени"),h("small",{},me.username?"@"+me.username:"ID "+me.id))),
       h("button",{class:"manage-plan",onclick:openPremium},
         h("b",{},"★ Premium"),h("span",{},status),h("span",{"aria-hidden":"true"},"›"))));
     if (!me.connected) cards.push(h("p",{class:"card"},"Чтобы сохранять сообщения, подключите бота в настройках Telegram → Автоматизация чатов."));
@@ -1144,7 +1274,9 @@
     if (me.premium) cards.push(h("div",{class:"card"},h("h3",{},"Уведомления в боте"),
       switchRow("Об удалённых сообщениях",null,me.settings.notify_deleted,v=>saveSetting({notify_deleted:v})),
       switchRow("Об изменённых сообщениях",null,me.settings.notify_edited,v=>saveSetting({notify_edited:v}))));
-    cards.splice(1,0,h("button",{class:"card",id:"invite-card",onclick:openFriends},
+    cards.splice(1,0,h("button",{class:"card personalize",onclick:appearance},
+      h("span",{class:"paint-dot"}),h("b",{},"Оформление"),h("span",{},"›")));
+    cards.splice(2,0,h("button",{class:"card",id:"invite-card",onclick:openFriends},
       h("img",{src:"/static/img/friends.webp",alt:""}),
       h("span",{},h("b",{},"Друзья"),h("small",{id:"invite-summary"},inviteSummary(me.referral))),
       h("span",{"aria-hidden":"true"},"›")));
@@ -1212,6 +1344,9 @@
       h("span",{},hhmm(m.date)),
       h("button",{class:"msg-more","aria-label":"Действия с сообщением",onclick:()=>openActions(m)},"•••"));
     const el = h("div",{class:"msg"+(m.out?" out":"")+(m.deleted?" deleted":"")+(tight?" tight":""),"data-id":m.id},kids,meta);
+    if(m.deleted && state.messageFilter==="deleted"){
+      el.append(h("button",{class:"context-link",onclick:()=>openChat(state.cur,m.id)},"Показать в переписке ›"));
+    }
     const interactive = e => e.target.closest("button,audio,video,a,img");
     el.addEventListener("click", e=>{
       if (!interactive(e) && !window.getSelection()?.toString()) openActions(m);
@@ -1277,7 +1412,7 @@
   $("#fab").addEventListener("click", () => {
     buzz();
     if (state.detached) return openChat(state.cur);  // вернуться к последним сообщениям
-    thread.scrollTo({ top: thread.scrollHeight, behavior: "smooth" });
+    thread.scrollTo({ top: thread.scrollHeight, behavior: looks.still || reduceMotion.matches ? "auto" : "smooth" });
   });
 
   function merge(list) {
@@ -1290,6 +1425,7 @@
     c = {...c}; // unique request identity even when switching filters in the same chat
     buzz();
     state.cur = c;
+    paintPin(c);
     state.messageFilter = mode;
     state.more = false;
     syncMessageFilters();
@@ -1400,7 +1536,7 @@
   function jumpTo(id) {
     const el = thread.querySelector(`[data-id="${id}"]`);
     if (el) {
-      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      el.scrollIntoView({ block: "center", behavior: looks.still || reduceMotion.matches ? "auto" : "smooth" });
       el.classList.remove("flash");
       void el.offsetWidth;
       el.classList.add("flash");
@@ -1425,6 +1561,7 @@
     setTimeout(()=>{if ($("#sheet").inert) $("#sheet").replaceChildren();},300);
     if (sheetFocus?.isConnected) sheetFocus.focus({preventScroll:true});
     sheetFocus = null;
+    if(!state.cur && premiumScreen.hidden && friendsView.hidden && !advent.visible) tg?.BackButton.hide();
   }
   $("#sheet-bg").addEventListener("click", closeSheet);
   function openSheet(title, ...kids) {
@@ -1668,7 +1805,7 @@
       h("p", {class:"claimed"}, d.today === 31 ? "Декабрь завершён. С Новым годом!" : "Подарок получен. Следующий — завтра.");
     box.replaceChildren(
       h("div", {class:"winter-header"}, h("h2", {}, "Новогодний адвент"), close),
-      h("div", {class:"winter-banner"}, h("div", {}, h("b", {}, d.today + " декабря"),
+      h("div", {class:"winter-banner"}, snowLayer(), h("div", {}, h("b", {}, d.today + " декабря"),
         h("p", {}, "Открыто " + d.opened + " из " + d.doors.length),
         h("strong", {}, rewardText(d.total_days))), sticker(2)),
       area, h("div", {class:"winter-footer"}, action));
@@ -1744,11 +1881,25 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden && state.me) loadAdvent(); });
   setInterval(() => { if (!document.hidden && state.me) loadAdvent(); }, 180000);
 
+  setInterval(()=>{if(!document.hidden && looks.phase==="auto")updateSky();},60000);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)updateSky();});
+  const welcome=$("#welcome");
+  const started=performance.now();
+  function finishWelcome(){
+    welcome.classList.add("gone");
+    setTimeout(()=>welcome.remove(),350);
+  }
+  const ceiling=setTimeout(finishWelcome,1700);
   (async function init() {
     try {
       state.me = await api("/api/me");
+      try {
+        const saved=JSON.parse(localStorage.getItem(prefKey("looks")));
+        if(saved) for(const key of Object.keys(looks)) if(typeof saved[key]===typeof looks[key] && (key!=="pins"||Array.isArray(saved.pins)))looks[key]=saved[key];
+      } catch {}
+      applyLooks();
       state.bot = state.me.bot || state.bot;
-      $("#connection").textContent = state.me.connected ? "Подключён" : "Не подключён";
+      $("#connection").textContent = demoMode ? "Демо" : state.me.connected ? "Подключён" : "Не подключён";
       $("#connection").classList.toggle("ok", state.me.connected);
       setTab("chats", true);
       loadAdvent();
@@ -1759,6 +1910,9 @@
       $("#list").replaceChildren(emptyBox(e.data && e.data.error === "banned" ? "Доступ ограничен" : "Не удалось открыть архив",
         e.status === 401 ? "Откройте мини-приложение из бота в Telegram." : "Проверьте подключение или откройте приложение из бота ещё раз."),
         h("button", { class: "cta retry", onclick: () => location.reload() }, "Попробовать снова"));
+    } finally {
+      clearTimeout(ceiling);
+      setTimeout(finishWelcome,looks.still || reduceMotion.matches ? 0 : Math.max(0,600-(performance.now()-started)));
     }
   })();
 })();

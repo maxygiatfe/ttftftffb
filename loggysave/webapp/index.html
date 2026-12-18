@@ -8,11 +8,13 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <meta name="theme-color" content="#1c2444">
 <link rel="icon" href="/static/img/foxy.png">
-<link rel="stylesheet" href="/static/style.css?v=foxy3">
-<link rel="stylesheet" href="/static/advent.css?v=foxy3">
+<link rel="stylesheet" href="/static/style.css?v=magic1">
+<link rel="stylesheet" href="/static/advent.css?v=magic1">
 </head>
 <body>
 <main id="app">
+  <div id="dawn" aria-hidden="true"></div>
+  <div id="welcome" role="status"><img src="/static/img/foxy.png" alt=""><b class="brand">Foxy<span>Save</span></b></div>
 
   <!-- ───── вкладки ───── -->
   <section id="v-chats" class="view tab on" data-tab="chats">
@@ -22,6 +24,9 @@
         <span id="connection" class="pill">Подключение…</span>
       </header>
       <div id="carousel" role="region" aria-label="Быстрые действия" hidden>
+        <div class="garland" aria-hidden="true">
+          <svg viewBox="0 0 360 22" preserveAspectRatio="none"><path d="M0 1 Q90 25 180 2 Q270 25 360 1"/></svg>
+        </div>
         <div id="slide-track">
           <div class="slide" id="cover" role="group" aria-label="Мой архив">
             <img src="/static/img/fox.webp" alt="" draggable="false">
@@ -140,6 +145,7 @@
       <button id="back" class="icon-btn" aria-label="Назад"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div id="c-av" class="avatar"></div>
       <div class="who"><b id="c-name"></b><span id="c-sub"></span></div>
+      <button id="pin-chat" class="round-btn" aria-label="Закрепить чат"><svg viewBox="0 0 24 24"><path d="M14 3l7 7-2 2-2-1-5 5v4l-8-8h4l5-5-1-2zM8 16l-5 5"/></svg></button>
       <button id="c-find" class="round-btn" aria-label="Поиск в чате">
         <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
       </button>
@@ -235,6 +241,6 @@
   <div id="lightbox" role="dialog" aria-label="Просмотр фото" aria-modal="true" inert></div>
   <div id="toast" role="status" aria-live="polite"></div>
 </main>
-<script src="/static/app.js?v=foxy3"></script>
+<script src="/static/app.js?v=magic1"></script>
 </body>
 </html>

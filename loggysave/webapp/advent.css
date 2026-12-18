@@ -8,8 +8,6 @@
 #winter-bubble.ready{animation:bob 3.8s ease-in-out infinite}
 #winter-bubble.ready::after{content:"";position:absolute;right:4px;top:1px;width:9px;height:9px;border-radius:50%;background:#ff6579;border:2px solid #fff}
 @keyframes bob{50%{transform:translateY(-3px)}}
-.winter #cover::after,.winter-banner::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle,#fff 1px,transparent 1.8px) 0 0/89px 81px,radial-gradient(circle,#fff 1.5px,transparent 2.4px) 0 0/151px 137px;opacity:.62;animation:drift 13s linear infinite}
-@keyframes drift{to{background-position:89px 162px,0 137px}}
 .winter #cover::before{content:"";position:absolute;inset:auto 0 0;height:12px;background:radial-gradient(ellipse at 30% 100%,#e0f6ff 0 48%,transparent 51%) 0 0/49% 100%,radial-gradient(ellipse at 82% 120%,#f2fcff 0 55%,transparent 58%) 0 0/67% 100%;pointer-events:none}
 .winter #tabbar::before{content:"";position:absolute;top:-3px;left:8%;width:30%;height:6px;background:#eefaff;border-radius:80% 45% 60% 40%;box-shadow:0 2px #a4cdef;pointer-events:none}
 #advent-bg{position:absolute;inset:0;background:#030818bc;z-index:51;display:none}
@@ -52,4 +50,39 @@
 .winter-prize .claim{max-width:245px;margin:26px 0 10px}
 @keyframes surprise{0%{transform:scale(.4) rotate(-14deg)}70%{transform:scale(1.09) rotate(5deg)}}
 @media(max-height:540px){.winter-banner{display:none}.winter-header{min-height:44px}#winter-dock{padding-block:3px}#winter-bubble.ready{animation:none}#archive-tools{position:static}}
-@media(prefers-reduced-motion:reduce){#winter-bubble.ready,.winter #cover::after,.winter-banner::before,.door.today .winter-art,.winter-prize .winter-art,#advent.on{animation:none}}
+@media(prefers-reduced-motion:reduce){#winter-bubble.ready,.door.today .winter-art,.winter-prize .winter-art,#advent.on{animation:none}}
+
+/* Each path travels one tile height and ends at its original horizontal offset. */
+.snowfall{display:none;position:absolute;inset:0;pointer-events:none;overflow:hidden;user-select:none;contain:paint}
+.snow-on .snowfall{display:block}
+#v-chats{isolation:isolate}
+#v-chats>.snowfall{z-index:-1;opacity:.46}
+.slide>.snowfall,.sky>.snowfall,.winter-banner>.snowfall{
+  -webkit-mask-image:linear-gradient(90deg,#000 0%,#0002 8%,#0002 44%,#000 58%);
+  mask-image:linear-gradient(90deg,#000 0%,#0002 8%,#0002 44%,#000 58%)
+}
+.winter-banner{isolation:isolate}
+.winter-banner>.snowfall,.sky>.snowfall,.slide>.snowfall{z-index:-1}
+.snowfall::before,.snowfall::after,.snowfall>span{
+  content:"";position:absolute;display:block;inset:calc(-1 * var(--fall)) -26px 0;
+  background-repeat:repeat;animation:foxy-snow var(--duration) linear infinite;
+  animation-delay:var(--offset);pointer-events:none
+}
+.snowfall::before{--fall:251px;--wind:8px;--duration:23s;--offset:-9s;background-image:url('/static/img/snow-far.svg');opacity:.71}
+.snowfall>span{--fall:269px;--wind:-16px;--duration:14s;--offset:-5s;background-image:url('/static/img/snow-mid.svg');opacity:.85}
+.snowfall::after{--fall:293px;--wind:22px;--duration:11s;--offset:-7s;background-image:url('/static/img/snow-near.svg');opacity:.88}
+@keyframes foxy-snow{
+  0%{transform:translate3d(0,0,0)}
+  12.5%{transform:translate3d(calc(var(--wind) * .707),calc(var(--fall) * 0.125),0)}
+  25%{transform:translate3d(var(--wind),calc(var(--fall) * .25),0)}
+  37.5%{transform:translate3d(calc(var(--wind) * .707),calc(var(--fall) * 0.375),0)}
+  50%{transform:translate3d(0,calc(var(--fall) * .5),0)}
+  62.5%{transform:translate3d(calc(var(--wind) * -.707),calc(var(--fall) * 0.625),0)}
+  75%{transform:translate3d(calc(-1 * var(--wind)),calc(var(--fall) * .75),0)}
+  87.5%{transform:translate3d(calc(var(--wind) * -.707),calc(var(--fall) * 0.875),0)}
+  100%{transform:translate3d(0,var(--fall),0)}
+}
+.tab:not(.on) .snowfall,.tab[inert] .snowfall,.slide:not(.snow-visible) .snowfall{display:none}
+@media(prefers-reduced-motion:reduce){
+  .snowfall::before,.snowfall::after,.snowfall>span{animation:none}
+}
