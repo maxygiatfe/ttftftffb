@@ -5,7 +5,7 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy import select
 
 from .. import keyboards as k
-from ..config import BANNER, SUPPORT_URL, TERMS_URL
+from ..config import SUPPORT_BANNER as BANNER, SUPPORT_URL, TERMS_URL
 from ..db import PLANS, Payment, Session
 from ..emoji import te
 from ..media import send_photo, show
@@ -15,7 +15,7 @@ router = Router()
 
 def support_text(uid):
     return (
-        f"{te('TOOLS', '🛠')} <b>Поддержка LoggySave</b>\n\n"
+        f"{te('TOOLS', '🛠')} <b>Поддержка FoxySave</b>\n\n"
         "Чтобы мы быстрее помогли, отправьте одним обращением:\n\n"
         f"{te('PROFILE', '👤')} <b>Ваш ID:</b> <code>{uid}</code>\n"
         "По вопросу оплаты — также номер платежа из раздела «Мои платежи».\n\n"
@@ -58,7 +58,7 @@ async def payments(c: CallbackQuery):
     async with Session() as s:
         items = (await s.scalars(select(Payment).where(Payment.user_id == c.from_user.id)
                                 .order_by(Payment.id.desc()).limit(5))).all()
-    lines = [f"<code>#{p.id}</code> · {html.escape(PLANS.get(p.plan, (p.plan,))[0])} · "
+    lines = [f"<code>#{p.id}</code> · {'Подарок · ' if p.gift_to else ''}{html.escape(PLANS.get(p.plan, (p.plan,))[0])} · "
              f"{html.escape(labels.get(p.status, p.status))}" for p in items]
     text = (f"{te('CARD', '💳')} <b>Мои платежи</b>\n\n" + ("\n".join(lines) if lines else "Платежей пока нет.")
             + f"\n\nВаш ID: <code>{c.from_user.id}</code>\nУкажите номер платежа в обращении по оплате.")

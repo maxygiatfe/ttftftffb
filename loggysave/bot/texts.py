@@ -1,47 +1,64 @@
-from .config import BOT_USERNAME
+from html import escape
+
 from .emoji import te
+from .config import BACKUP_BOT_USERNAME, BOT_USERNAME
 
-START = "Сделаем это?"
-
-GUIDE = (
-    "1. Настройки профиля - tg://settings/edit\n\n"
-    "<b>2. \"Автоматизация чатов\"</b>\n\n"
-    f"<b>3. В поиск <code>{BOT_USERNAME.lower()}</code> - добавить</b>\n\n"
-    "4. Дайте все права на сообщения"
+START = (
+    f"<b>Привет! Я Фокси</b> {te('FOX', '🦊')}\n\n"
+    "Я сохраняю новые сообщения и медиа из чатов, которые вы выберете. "
+    "С Premium можно найти старую версию сообщения или прочитать сохранённую копию после удаления.\n\n"
+    "Переписку до подключения я не увижу."
 )
 
-CONNECTED = f"Бот успешно подключён {te('CLOVER', '🍀')}\n\nУправление ботом:"
+GUIDE = (
+    f"{te('HOW', '💡')} <b>Подключение · 1 из 2</b>\n\n"
+    "В настройках Telegram откройте «Автоматизация чатов» и добавьте бота. "
+    "Нажмите на имя, чтобы скопировать его.\n\n"
+    f"<code>@{escape(BOT_USERNAME)}</code>"
+    + (f"\nЗапасное имя · <code>@{escape(BACKUP_BOT_USERNAME)}</code>"
+       if BOT_USERNAME.lower() != BACKUP_BOT_USERNAME.lower() else "")
+    + f"\n\n{te('SHIELD', '🛡')} Выберите только те чаты, которые хотите сохранять. "
+    "Проверьте разрешения и сохраните настройки. Затем вернитесь сюда для проверки."
+)
+
+CONNECTED = (f"{te('FOX', '🦊')} <b>FoxySave подключён · 2 из 2</b>\n"
+             "Новые сообщения из выбранных чатов будут появляться в архиве.")
+MAIN = "<b>FoxySave</b> · Главное меню"
+
+
+def home(u):
+    name = escape(u.first_name or "друг")
+    hint = ("Откройте «Мои чаты», чтобы найти переписку или посмотреть правки."
+            if u.is_premium else "С Premium можно читать сохранённые сообщения и историю правок.")
+    return f"<b>С возвращением, {name}!</b>\n\n{te('ON', '🟢')} Чаты подключены · {u.premium_label}\n\n{hint}"
+
+
 def disconnected(premium: bool = False) -> str:
-    """Сообщение, когда владелец отключил бота в «Автоматизации чатов»."""
     return (
-        f"{te('SAD', '😢')} <b>Вы отключили меня, улучшения чатов больше недоступны...</b>\n\n"
-        "Новые сообщения не сохраняются, удалённые и изменённые больше не показываются, автоответчик и команды в чатах не работают."
-        + ("\n\nВаш Premium никуда не делся: подключите меня заново, и всё заработает как раньше." if premium
-           else "\n\nЧтобы вернуть всё, подключите меня заново.")
+        "<b>FoxySave отключён</b>\n\nНовые сообщения больше не сохраняются. "
+        "Уведомления и команды приостановлены. "
+        + ("Ваш Premium остаётся активным. " if premium else "")
+        + "Чтобы продолжить, подключите меня заново."
     )
-MAIN = "Управление ботом:"
+
 
 RIGHTS = [
     ("can_reply", "отвечать"),
     ("can_read_messages", "отмечать прочитанным"),
-    ("can_delete_sent_messages", "удалять свои"),
-    ("can_delete_all_messages", "удалять любые"),
+    ("can_delete_sent_messages", "удалять свои сообщения"),
+    ("can_delete_all_messages", "удалять любые сообщения"),
     ("can_edit_name", "менять имя"),
 ]
 
 
 def profile(u) -> str:
-    uname = f"@{u.username}" if u.username else "—"
-    conn = "Подключение активно" if u.connected else "Подключение не активно"
-    lines = "\n".join(
-        f"{te('ON', '🟢') if u.rights.get(k) else te('OFF', '🔴')} {label}" for k, label in RIGHTS
-    )
+    username = f" · @{escape(u.username)}" if u.username else ""
+    conn = f"{te('ON', '🟢')} Чаты подключены" if u.connected else f"{te('OFF', '⚪')} Чаты отключены"
+    rights = ", ".join(label for key, label in RIGHTS if (u.rights or {}).get(key))
     return (
-        "<b>Мой профиль</b>\n\n"
-        f"<blockquote>Имя {u.first_name}\n"
-        f"Юзернейм {uname}\n"
-        f"ID <code>{u.id}</code>\n"
-        f"{u.premium_label}\n"
-        f"{conn}</blockquote>\n\n"
-        f"<b>Доступ, который вы выдали боту в настройках:</b>\n{lines}"
+        f"<b>{escape(u.first_name or 'Профиль')}{username}</b>\nID <code>{u.id}</code>\n\n"
+        + (f"{te('ACHIEVEMENTS','🏆')} {escape(u.award_title)}\n" if u.award_title else "")
+        + f"{conn}\n{u.premium_label}\n\n"
+        + (f"<b>Разрешения Telegram</b>\n{rights or 'Нет дополнительных разрешений'}\n\n" if u.connected else "")
+        + "<b>Уведомления</b>\nНажмите на кнопку, чтобы изменить настройку."
     )

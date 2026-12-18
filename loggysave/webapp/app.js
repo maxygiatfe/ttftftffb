@@ -3,7 +3,7 @@
   if (tg) {
     tg.ready();
     tg.expand();
-    try { tg.setHeaderColor("#190f28"); tg.setBackgroundColor("#190f28"); } catch (e) {}
+    try { tg.setHeaderColor("#1c2444"); tg.setBackgroundColor("#1c2444"); } catch (e) {}
     try { tg.disableVerticalSwipes(); } catch (e) {}  // чтобы скролл чата не сворачивал мини-апп
   }
   const buzz = (k) => { try { tg && tg.HapticFeedback.impactOccurred(k || "light"); } catch (e) {} };
@@ -13,6 +13,12 @@
   const $$ = (s) => Array.from(document.querySelectorAll(s));
   function icon(name) {
     const paths = {
+      history: "M3 5v5h5 M3 10a9 9 0 1 1 2 8 M12 7v5l3 2",
+      copy: "M9 8h11v13H9z M5 16H3V3h11v2",
+      star: "M12 3l3 6 6.5 1-4.7 4.5 1.1 6.4-5.9-3-5.9 3 1.1-6.4L2.5 10 9 9Z",
+      file: "M5 3h9l5 5v13H5Z M14 3v6h5 M9 13h6 M9 17h4",
+      photo: "M3 4h18v16H3Z M3 17l6-6 4 4 3-3 5 5 M15 8h1",
+      trash: "M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7",
       archive: "M4 8h16v12H4z M3 4h18v4H3z M9 12h6",
       search: "M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
       shield: "M12 3l8 3v6c0 5-8 9-8 9s-8-4-8-9V6z M8 12l3 3 5-6",
@@ -90,12 +96,14 @@
 
   // ───── оформление ─────
   const initials = (n) => (n || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("") || "?";
-  const AVATAR_PALETTE = [[152, 40, 31], [350, 44, 36], [40, 60, 38], [205, 42, 35], [268, 36, 37], [172, 38, 30]];
+  const AVATAR_PALETTE = [[152, 40], [350, 44], [40, 60], [205, 42], [268, 36], [172, 38]];
   function paint(el, name) {
     let x = 0;
     for (const c of name || "?") x = (x * 31 + c.charCodeAt(0)) % 360;
-    const [hue, sat, lum] = AVATAR_PALETTE[x % AVATAR_PALETTE.length]; // новогодняя палитра: ель, ягоды, золото, лёд, слива
-    el.style.background = `linear-gradient(145deg,hsl(${hue} ${sat}% ${lum + 5}%),hsl(${(hue + 22) % 360} ${sat}% ${lum - 7}%))`;
+    const [hue, sat] = AVATAR_PALETTE[x % AVATAR_PALETTE.length];
+    el.classList.remove("has-photo");
+    el.style.background = `hsl(${hue} ${sat}% 21%)`;
+    el.style.color = `hsl(${hue} 72% 82%)`;
     el.textContent = initials(name);
   }
   const sameDay = (a, b) => a.toDateString() === b.toDateString();
@@ -176,28 +184,14 @@
   }
 
   const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  document.addEventListener("pointerdown", (event) => {
-    const button = event.target.closest("button");
-    if (!button || button.disabled || reduceMotion.matches) return;
-    const bounds = button.getBoundingClientRect();
-    button.style.setProperty("--press-x", `${event.clientX - bounds.left}px`);
-    button.style.setProperty("--press-y", `${event.clientY - bounds.top}px`);
-    button.classList.remove("glass-press");
-    void button.offsetWidth;
-    button.classList.add("glass-press");
-  }, { passive: true });
-  document.addEventListener("animationend", (event) => {
-    if (event.animationName === "glassRipple") event.target.classList.remove("glass-press");
-  });
-
   function skeleton(box, n) {
     box.replaceChildren(...Array.from({ length: n || 6 }, () => h("div", { class: "item sk" },
       h("div", { class: "avatar" }),
       h("div", { class: "mid" }, h("div", { class: "l", style: "width:55%" }), h("div", { class: "l", style: "width:85%" })))));
   }
-  function emptyBox(title, text, img) {
+  function emptyBox(title, text, symbol = "archive") {
     return h("div", { class: "empty" },
-      h("img", { class: "empty-art", src: "/static/img/" + (img || "grinch.webp"), alt: "" }),
+      h("div", { class: "symbol" }, icon(symbol)),
       h("b", {}, title), text ? h("p", {}, text) : null);
   }
   function failBox(box, retry) {
@@ -207,23 +201,249 @@
 
   // ───── состояние и вкладки ─────
   const state = {
-    bot: "LoggySavebot", me: null, tab: "chats",
+    bot: "foxysaveapp", me: null, tab: "chats",
     chats: [], chatsLoaded: false, chatsStamp: null,
     cur: null, msgs: [], more: false, stamp: null, detached: false, timer: null,
     gToken: 0, cToken: 0, chatFilter: "all", messageFilter: "all", olderLoading: false, polling: false,
   };
 
+  const premiumScreen = $("#premium");
+  // Eyelids use the coordinates of the archive illustration at 800 × 400.
+  const foxTap = document.createElement("button");
+  foxTap.type = "button";
+  foxTap.className = "fox-tap";
+  foxTap.setAttribute("aria-label", "Поздороваться с Фокси");
+  foxTap.innerHTML = `<svg viewBox="400 0 400 400" aria-hidden="true">
+    <defs>
+      <linearGradient id="lid" x2="0.22" y2="1"><stop stop-color="#ff780f"/><stop offset=".68" stop-color="#ffac46"/><stop offset="1" stop-color="#ffe2a0"/></linearGradient>
+    </defs>
+    <g class="lids">
+      <path fill="url(#lid)" d="M507 148Q513 126 538 126Q565 126 562 169Q535 176 510 173Z M599 156Q595 90 648 107L662 142Q625 149 602 161Z"/>
+      <path fill="#381526" d="M511 151Q533 172 560 151Q539 181 511 151M601 140Q623 151 655 123Q635 159 601 140"/>
+    </g>
+    <g class="fox-love" fill="#ff5574" stroke="#fff1d5" stroke-width="4"><path d="M352 175C309 152 338 127 352 145C370 121 397 150 352 175Z"/></g>
+  </svg>`;
+  $("#cover").append(foxTap);
+  foxTap.onclick = () => {
+    if (foxTap.classList.contains("happy")) return;
+    buzz("light");
+    foxTap.classList.add("happy");
+    setTimeout(() => foxTap.classList.remove("happy"), 1000);
+  };
+
+  function foxReward(gift) {
+    const node = document.createElement("div");
+    node.className = "fox-reward " + (gift ? "fox-gift" : "fox-royal");
+    node.setAttribute("aria-hidden", "true");
+    const id = gift ? "giftFox" : "royalFox";
+    node.innerHTML = `<svg viewBox="0 0 240 240">
+      <defs>
+        <linearGradient id="${id}fur" x2="0.25" y2="1"><stop stop-color="#ffdd70"/><stop offset=".38" stop-color="#ff9526"/><stop offset="1" stop-color="#dc3a07"/></linearGradient>
+        <linearGradient id="${id}gold" x2=".28" y2="1"><stop stop-color="#ffffce"/><stop offset=".42" stop-color="#ffcd3c"/><stop offset="1" stop-color="#fa8216"/></linearGradient>
+        <linearGradient id="${id}box" x2=".25" y2="1"><stop stop-color="#ff6979"/><stop offset="1" stop-color="#ae134c"/></linearGradient>
+        <path id="${id}star" d="M0 -12Q2 -2 10 0Q2 2 0 12Q-2 2 -10 0Q-2 -2 0 -12Z"/>
+        <g id="${id}ear"><path d="M62 112Q35 73 47 27Q52 17 102 63" fill="url(#${id}fur)" stroke="#6b2823" stroke-width="4"/>
+        <path d="M65 93Q48 62 54 39Q76 51 84 68" fill="#882838"/><path d="M71 88L58 65L68 70L64 57L87 77" fill="#ffb38b"/></g>
+      </defs>
+      <ellipse cx="120" cy="219" rx="85" ry="11" fill="#0c083b" opacity=".36"/>
+      <g class="fox-burst" fill="#ffe478">
+        <use href="#${id}star" x="21" y="106"/><use href="#${id}star" x="212" y="46"/>
+        <use href="#${id}star" x="26" y="39"/><use href="#${id}star" x="222" y="146"/>
+        <circle cx="19" cy="70" r="3" fill="#81fff8"/><circle cx="213" cy="84" r="4" fill="#ff9297"/>
+      </g>
+      <g class="fox-pop">
+        <path d="M67 198Q66 130 120 135Q174 130 173 198Z" fill="url(#${id}fur)"/>
+        <path d="M72 142Q120 162 168 142L161 172Q121 193 79 172Z" fill="#2258ca" stroke="#142d7e" stroke-width="4"/>
+        <g class="fox-head">
+          <use href="#${id}ear"/><use href="#${id}ear" transform="translate(240 0) scale(-1 1)"/>
+          <path d="M120 159Q71 158 34 121L46 120L31 109Q50 108 59 87Q72 55 107 52L97 42L119 46L115 36Q135 40 142 54Q165 56 181 87Q190 108 209 109L194 120L206 121Q169 158 120 159Z" fill="url(#${id}fur)" stroke="#6b2823" stroke-width="4"/>
+          <path d="M120 157Q75 155 43 123L56 121L45 114Q71 107 93 118Q120 99 147 118Q170 107 195 114L184 121L197 123Q166 154 120 157Z" fill="#fff3d4"/>
+          <path d="M72 102Q85 81 99 99M141 99Q155 81 168 102" stroke="#391631" stroke-width="7"/>
+          <path d="M74 81Q80 73 90 77M150 77Q160 73 166 81" stroke="#872a22" stroke-width="4"/>
+          <ellipse cx="69" cy="111" rx="10" ry="5" fill="#ff8a75"/><ellipse cx="171" cy="111" rx="10" ry="5" fill="#ff8a75"/>
+          <path d="M108 117Q106 109 120 109T132 117Q120 133 108 117" fill="#421a27"/>
+          <path d="M104 127Q120 135 136 127Q120 159 104 127" fill="#56172a"/><path d="M112 137Q120 132 128 137Q120 146 112 137" fill="#ff777d"/>
+          ${gift ? "" : `<path d="M94 51L85 17L107 30L120 6L133 30L155 17L146 51Q120 44 94 51Z" fill="url(#${id}gold)" stroke="#b6560a" stroke-width="3"/><path d="M120 23L127 33L120 42L113 33Z" fill="#ec305b"/>`}
+        </g>
+      </g>
+      ${gift ? `<rect x="49" y="168" width="142" height="51" rx="10" fill="url(#${id}box)" stroke="#791444" stroke-width="3"/>
+        <rect x="42" y="156" width="156" height="21" rx="6" fill="#ff5268" stroke="#95143b" stroke-width="3"/>
+        <path d="M109 156H131V219H109Z" fill="url(#${id}gold)"/>
+        <path d="M120 185C78 145 77 203 120 185C163 145 163 203 120 185Z" fill="#de7614" stroke="#ffdb55" stroke-width="7"/>` :
+        `<path d="M120 155L131 176L155 180L138 197L142 220L120 209L98 220L102 197L85 180L109 176Z" fill="url(#${id}gold)" stroke="#ffef97" stroke-width="4"/>`}
+      <g class="fox-paws" fill="#74342b" stroke="#481c28" stroke-width="3">
+        <rect x="58" y="144" rx="13" width="31" height="26"/><rect x="151" y="144" rx="13" width="31" height="26"/>
+      </g>
+    </svg>`;
+    return node;
+  }
+  function celebratePremium(message) {
+    if (reduceMotion.matches) return toast(message);
+    document.querySelector(".fox-notice")?.remove();
+    const notice = h("div", {class:"fox-notice", role:"status"},
+      foxReward(false), h("div", {}, h("b", {}, "Foxy Premium"), h("p", {}, message)));
+    $("#app").append(notice);
+    setTimeout(() => notice.remove(), 2700);
+  }
+
+  const checkout = {selected:"month", data:null, busy:false, invoice:null};
+  const demoMode = false;
+  function closePremium() {
+    if (premiumScreen.hidden) return;
+    premiumScreen.hidden = true;
+    $("#v-" + state.tab).inert = false;
+    $("#tabbar").inert = false;
+    if (tg) tg.BackButton.hide();
+    if (checkout.focus?.isConnected) checkout.focus.focus({preventScroll:true});
+  }
+  function showPurchaseState(note="") {
+    const me = state.me, buy = $("#plus-buy"), trial = $("#plus-trial");
+    $("#plus-status").textContent = note;
+    $("#plus-until").textContent = me.forever ? "Доступ навсегда" :
+      me.premium && me.until ? "Активен до " + fmtDate(me.until) : "Полный доступ к архиву";
+    $("#plus-options").hidden = me.forever;
+    trial.hidden = me.forever || !me.trial?.available || !!checkout.invoice;
+    trial.disabled = checkout.busy;
+    if (!trial.hidden) trial.textContent = "Попробовать бесплатно · " + me.trial.days + " дн.";
+    const plan = checkout.data?.plans.find(p=>p.code===checkout.selected);
+    const verb = me.premium ? "Продлить" : "Подключить";
+    buy.disabled = checkout.busy;
+    buy.textContent = checkout.busy ? "Подождите…" : me.forever ? "Готово" :
+      checkout.invoice ? "Проверить оплату" : !plan ? "Повторить загрузку" :
+      (demoMode ? "Демо" : plan.days ? verb : "Купить навсегда") + " · ★ " + num(plan.stars);
+    $("#plan-note").textContent = plan ? (!plan.days ? "Бессрочный доступ. Разовая оплата." :
+      me.premium ? "Срок добавится к текущему. Без автопродления." : "Разовая оплата без автопродления.") : "";
+    $$("#plan-list button").forEach(button=>{
+      button.setAttribute("aria-pressed",String(button.dataset.code===checkout.selected));
+      button.disabled = checkout.busy || !!checkout.invoice;
+    });
+  }
+  function renderPlans(data) {
+    checkout.data = data;
+    if (!data.plans.some(p=>p.code===checkout.selected)) checkout.selected = data.plans[0].code;
+    $("#plus-discount").textContent = data.discount ? "Скидка " + data.discount + "%" : "Telegram Stars";
+    $("#plan-list").replaceChildren(...data.plans.map(p=>h("button",{
+      class:"plan-option","data-code":p.code,onclick:()=>{
+        checkout.selected = p.code;
+        showPurchaseState();
+        buzz();
+      }},
+      h("span",{class:"radio-dot","aria-hidden":"true"}),
+      h("b",{},p.title),
+      h("small",{},p.days ? p.days+" дн." : "Без срока"),
+      h("span",{class:"plan-cost"},p.base>p.stars ? h("s",{},num(p.base)) : null,"★ "+num(p.stars)))));
+  }
+  async function openPremium() {
+    if (premiumScreen.hidden) {
+      checkout.focus = document.activeElement;
+      premiumScreen.hidden = false;
+      $("#plus-scroll").scrollTop = 0;
+      $("#v-" + state.tab).inert = true;
+      $("#tabbar").inert = true;
+      if (tg) tg.BackButton.show();
+      $("#plus-back").focus({preventScroll:true});
+      buzz();
+    }
+    if (checkout.busy) return;
+    const links = state.me.links || {};
+    $("#plus-links").replaceChildren(...[
+      ["Условия использования",links.terms],["Помощь",links.support]
+    ].filter(x=>x[1]).map(([title,url])=>linkRow(title,url)));
+    if (state.me.forever || checkout.invoice) return showPurchaseState();
+    checkout.busy = true;
+    checkout.data = null;
+    $("#plan-list").replaceChildren();
+    showPurchaseState();
+    let note = "";
+    try { renderPlans(await api("/api/plans")); }
+    catch { note = "Не удалось загрузить тарифы."; }
+    checkout.busy = false;
+    showPurchaseState(note);
+  }
+  async function finishInvoice(status) {
+    let note = "";
+    try {
+      if (status==="cancelled" || status==="failed") {
+        checkout.invoice = null;
+        note = status==="cancelled" ? "Оплата отменена." : "Оплата не прошла.";
+        return;
+      }
+      showPurchaseState("Ждём подтверждения от бота…");
+      for (const delay of [0,900,1700,3200]) {
+        if (delay) await new Promise(resolve=>setTimeout(resolve,delay));
+        const result = await api("/api/invoice/status",{id:checkout.invoice});
+        if (result.status==="paid") {
+          state.me = await api("/api/me");
+          checkout.invoice = null;
+          state.chatsLoaded = false;
+          if (!state.cur) SHOW[state.tab]();
+          if (!premiumScreen.hidden) closePremium();
+          notify("success");
+          if (state.me.premium) celebratePremium("Оплата подтверждена. Подписка активна");
+          else toast("Платёж получен. Обновите профиль");
+          return;
+        }
+        if (result.status!=="pending") {
+          checkout.invoice = null;
+          note = "Счёт больше не активен.";
+          return;
+        }
+      }
+      note = "Платёж обрабатывается. Проверьте статус чуть позже.";
+    } catch { note = "Не удалось проверить платёж. Повторите проверку."; }
+    finally { checkout.busy = false; showPurchaseState(note); }
+  }
+  async function buyPlan() {
+    if (checkout.busy) return;
+    if (state.me.forever) return closePremium();
+    if (checkout.invoice) {
+      checkout.busy = true;
+      return finishInvoice("pending");
+    }
+    if (!checkout.data) return openPremium();
+    const plan = checkout.data.plans.find(p=>p.code===checkout.selected);
+    if (demoMode) celebratePremium("Демо · Подписка активна. Списаний нет");
+    if (demoMode) return showPurchaseState("Демо · " + plan.title + " за " + plan.stars + " Stars. Списаний нет.");
+    if (!tg?.openInvoice || !tg.isVersionAtLeast("6.1")) return showPurchaseState("Откройте Mini App в обновлённом Telegram.");
+    checkout.busy = true;
+    showPurchaseState("Готовим счёт…");
+    try {
+      const order = await post("/api/invoice",{plan:plan.code,stars:plan.stars});
+      checkout.invoice = order.id;
+      tg.openInvoice(order.url,finishInvoice);
+    } catch (e) {
+      checkout.invoice = null;
+      checkout.busy = false;
+      if (e.data?.error==="price_changed") {
+        await openPremium();
+        showPurchaseState("Цена изменилась. Проверьте сумму перед оплатой.");
+      } else showPurchaseState(e.data?.error==="unavailable" ? "Покупка недоступна. Обновите профиль в боте." : "Не удалось открыть счёт. Попробуйте ещё раз.");
+    }
+  }
+  $("#plus-back").addEventListener("click",closePremium);
+  $("#plus-buy").addEventListener("click",buyPlan);
+  $("#plus-trial").addEventListener("click",async()=>{
+    if (checkout.busy) return;
+    checkout.busy = true;
+    showPurchaseState();
+    await startTrial();
+    checkout.busy = false;
+    if (state.me.premium) closePremium();
+    showPurchaseState();
+  });
+
   function lockCard(box, what) {
     const me = state.me;
     const kids = [
-      h("div", { class: "hero-wrap" }, h("img", { class: "hero", src: "/static/img/gingerbread.webp", alt: "" })),
-      h("h2", {}, "Нужен Premium"),
+      box.id === "list" ? null :
+        h("div", { class: "symbol" }, icon("shield")),
+      h("h2", {}, "Архив с Premium"),
       h("p", {}, what + (me.connected ? "" : " Сначала подключите бота: «Автоматизация чатов» в настройках Telegram.")),
     ];
     if (me.trial && me.trial.available) {
       kids.push(h("button", { class: "cta green", onclick: startTrial }, `Попробовать бесплатно: ${me.trial.days} дн.`));
     }
-    kids.push(h("button", { class: "cta", onclick: () => openBot("premium") }, "Получить Premium"));
+    kids.push(h("button", { class: "cta", onclick: () => openPremium() }, "Получить Premium"));
     box.replaceChildren(h("div", { class: "lockcard" }, kids));
   }
 
@@ -231,7 +451,7 @@
     try {
       state.me = await post("/api/trial");
       notify("success");
-      toast("Пробный период включён");
+      if (state.me.premium) celebratePremium("Пробный период включён");
       state.chatsLoaded = false;
       setTab(state.tab, true);
     } catch (e) {
@@ -275,10 +495,11 @@
 
   // ───── вкладка «Чаты» ─────
   function renderList(animate) {
-    const q = $("#q").value.trim().toLowerCase();
+    const q = $("#q").value.trim().replace(/^@/, "").toLowerCase();
     const box = $("#list");
     box.replaceChildren();
     $("#chat-count").textContent = state.chats.length;
+    $("#del-count").textContent = state.chats.filter(c => c.deleted > 0).length;
     const items = state.chats.filter((c) => (state.chatFilter !== "deleted" || c.deleted > 0)
       && (!q || (c.name || "").toLowerCase().includes(q) || (c.username || "").toLowerCase().includes(q)));
     if (!items.length) {
@@ -288,22 +509,22 @@
             : "Подключите бота через «Автоматизация чатов» в настройках Telegram, и переписки появятся здесь."));
       return;
     }
+    const hidePreview = preference("hide");
     items.forEach((c, i) => {
       const av = h("div", { class: "avatar" });
       paint(av, c.name || c.username);
       avatarPhoto(av, c.id);
       const last = c.last;
-      const prev = h("div", { class: "prev" + (last && last.deleted ? " del" : "") },
+      const prev = hidePreview ? h("div",{class:"prev"},"Текст скрыт") : h("div", { class: "prev" + (last && last.deleted ? " del" : "") },
         last && last.out ? h("span", { class: "you" }, "Вы: ") : null,
         last && last.deleted ? "Удалено · " : null, preview(last));
       const item = h("button", { class: "item", onclick: () => openChat(c) },
         av,
         h("div", { class: "mid" },
           h("div", { class: "row" }, h("span", { class: "name" }, chatTitle(c)), h("span", { class: "time" }, last ? timeLabel(last.date) : "")),
-          h("div", { class: "row" }, prev)),
-        c.deleted ? h("span", { class: "badge", title: "Сохранённые удалённые сообщения", "aria-label": `Удалено сообщений: ${c.deleted}` }, icon("archive"), String(c.deleted)) : null);
-      item.style.animationDelay = animate ? Math.min(i, 12) * 35 + "ms" : "0ms";
-      if (!animate) { item.style.animation = "none"; item.style.opacity = 1; item.style.transform = "none"; }
+          h("div", { class: "row" }, prev,
+        c.deleted ? h("span", { class: "badge", title: "Сохранённые удалённые сообщения", "aria-label": `Удалено сообщений: ${c.deleted}` }, icon("trash"), String(c.deleted)) : null)));
+
       box.append(item);
     });
   }
@@ -326,15 +547,191 @@
     if (state.tab === "chats") renderList(animate);
   }
 
+  // Нативный скролл оставляет вертикальный жест списку переписок.
+  const rail = $("#slide-track");
+  const banners = Array.from(rail.children);
+  const dots = Array.from($("#slide-dots").children);
+  let currentBanner = banners[0];
+
+  function setCurrent(slide) {
+    currentBanner = slide;
+    banners.forEach((card, i) => {
+      const current = card === slide;
+      dots[i].setAttribute("aria-current", String(current));
+      card.querySelectorAll("button").forEach(button => button.tabIndex = current ? 0 : -1);
+    });
+  }
+  function moveTo(slide, smooth = true) {
+    if (slide.hidden) return;
+    rail.scrollTo({left: slide.offsetLeft, behavior: smooth && !reduceMotion.matches ? "smooth" : "auto"});
+    setCurrent(slide);
+  }
+  dots.forEach((dot, i) => dot.addEventListener("click", () => moveTo(banners[i])));
+  rail.addEventListener("scroll", () => {
+    const visible = banners.filter(card => !card.hidden);
+    const distance = card => Math.abs(card.offsetLeft - rail.scrollLeft);
+    const nearest = visible.reduce((a,b) => distance(a) <= distance(b) ? a : b);
+    if (nearest !== currentBanner) setCurrent(nearest);
+  }, {passive:true});
+  $("#carousel").addEventListener("keydown", event => {
+    if (!["ArrowLeft","ArrowRight"].includes(event.key)) return;
+    const visible = banners.filter(card => !card.hidden);
+    const next = visible[visible.indexOf(currentBanner) + (event.key === "ArrowRight" ? 1 : -1)];
+    if (!next) return;
+    event.preventDefault();
+    moveTo(next);
+    dots[banners.indexOf(next)].focus({preventScroll:true});
+  });
+  function seasonalSlide(active, ready) {
+    const card = $("#gift-slide");
+    $("#gift-copy").textContent = ready ? "Подарок ждёт" : "Уже получен";
+    if (card.hidden === !active) return;
+    card.hidden = dots[banners.indexOf(card)].hidden = !active;
+    moveTo(currentBanner.hidden ? banners[0] : currentBanner, false);
+  }
+  function updateCarousel(me) {
+    $("#carousel").hidden = false;
+    $("#volume").textContent = !me.premium ? "Доступ с Premium" :
+      me.stats ? savedLabel(me.stats.saved) : "Поиск по сообщениям";
+    $("#archive-action").textContent = me.premium ? "Найти" : "Тарифы";
+    $("#plan-copy").textContent = me.forever ? "Навсегда" : me.premium && me.until ?
+      "До " + new Date(me.until).toLocaleDateString("ru-RU") : "Условия доступа";
+    $("#invite-copy").textContent = me.referral.bonus_per_invite > 0 ?
+      "+" + me.referral.bonus_per_invite + " дн. за оплату" : "Ссылка на бота";
+    setCurrent(currentBanner);
+  }
+  $("#gift-action").addEventListener("click", openAdvent);
+  const friendsView = $("#friends");
+  const friendsState = {seq:0, offset:null, focus:null};
+  function renderFriends(ref) {
+    const n = ref.bonus_per_invite;
+    $("#friends-reward").textContent = n > 0 ? "+" + n + " " + daysWord(n) : "FoxySave";
+    $("#friends-caption").textContent = n > 0 ? "Premium за первую оплату друга" : "Пригласите друзей в архив";
+    $("#friend-url").value = ref.link;
+    $("#friends-totals").replaceChildren(...[
+      [ref.invited,"Приглашено"],[ref.paid,"Бонусов"],[ref.bonus_days,"Дней Premium"]
+    ].map(([v,label])=>h("div",{},h("b",{},num(v)),h("small",{},label))));
+    const progress = $("#friend-progress");
+    progress.hidden = n <= 0;
+    const waiting = Math.max(0,ref.invited-ref.paid);
+    const step = (done,index,title,caption) => h("div",{class:"milestone"+(done?" reached":"")},
+      h("b",{},done?"✓":index),h("div",{},h("strong",{},title),h("p",{},caption)));
+    progress.replaceChildren(h("h3",{},"До следующего бонуса"),
+      step(waiting>0,1,waiting?"Ссылка сработала":"Пригласите нового пользователя",
+        waiting ? "Приглашений в ожидании первой оплаты: " + num(waiting) + "." :
+          "Друг должен впервые запустить бота по вашей ссылке."),
+      step(false,2,"Первая оплата Premium","Вы получите ещё " + n + " " + daysWord(n) + ". Один бонус за каждого друга."));
+    $("#friend-legacy").hidden = !ref.legacy;
+    $("#friend-legacy").textContent = ref.legacy ?
+      "Ранее начислено бонусов без записи даты и срока: " + num(ref.legacy) + ". В сумму дней они не входят." : "";
+  }
+  async function loadFriends(more=false) {
+    const seq = ++friendsState.seq;
+    const note = $("#friend-note"), next = $("#friend-more"), rows = $("#friend-rows");
+    note.textContent = "Обновляем…";
+    next.disabled = $("#friends-update").disabled = true;
+    try {
+      const data = await api("/api/referrals",{offset:more ? friendsState.offset : 0});
+      if (seq!==friendsState.seq) return;
+      if (more && data.paid!==state.me.referral.paid) return loadFriends();
+      const {items,next:offset,...summary} = data;
+      state.me.referral=summary;
+      renderFriends(summary);
+      if (!more) rows.replaceChildren();
+      for (const r of items) {
+        rows.append(h("div",{class:"bonus-row"},
+          h("span",{class:"bonus-star","aria-hidden":"true"},"★"),
+          h("div",{},h("b",{},"Первая оплата друга"),h("small",{},fmtDate(r.date)+" · "+hhmm(r.date))),
+          h("strong",{},"+" + r.days + " дн.")));
+      }
+      friendsState.offset=offset;
+      next.hidden=offset==null;
+      note.textContent = !rows.childElementCount && !summary.legacy ? "Здесь появятся начисления за приглашения." : "";
+      const summaryText = $("#invite-summary");
+      if (summaryText) summaryText.textContent = inviteSummary(summary);
+    } catch {
+      if (seq===friendsState.seq) note.textContent = "Не удалось обновить историю. Нажмите ↻ вверху.";
+    } finally {
+      if (seq===friendsState.seq) next.disabled=$("#friends-update").disabled=false;
+    }
+  }
+  function inviteSummary(ref) {
+    return ref.bonus_per_invite>0 ? "+" + ref.bonus_per_invite + " дн. за первую оплату друга" : "Пригласить по ссылке";
+  }
+  function openFriends() {
+    if (demoMode) $("#friends .friends-head h2").textContent="Друзья · Демо";
+    friendsState.focus=document.activeElement;
+    friendsView.hidden=false;
+    $("#v-"+state.tab).inert=$("#tabbar").inert=true;
+    $("#friend-rows").replaceChildren();
+    $("#friend-more").hidden=true;
+    $("#friends-body").scrollTop=0;
+    renderFriends(state.me.referral);
+    $("#friends-back").focus({preventScroll:true});
+    if (tg) tg.BackButton.show();
+    buzz();
+    loadFriends();
+  }
+  function closeFriends() {
+    ++friendsState.seq;
+    friendsView.hidden=true;
+    $("#v-"+state.tab).inert=$("#tabbar").inert=false;
+    if (tg) tg.BackButton.hide();
+    if (friendsState.focus?.isConnected) friendsState.focus.focus({preventScroll:true});
+  }
+  $("#friends-back").addEventListener("click",closeFriends);
+  $("#friends-update").addEventListener("click",()=>loadFriends());
+  $("#friend-more").addEventListener("click",()=>loadFriends(true));
+  $("#friend-url").addEventListener("click",e=>e.target.select());
+  $("#friend-copy").addEventListener("click",async()=>{
+    if (await copyText(state.me.referral.link)) {
+      buzz(); toast(demoMode?"Пример ссылки скопирован":"Ссылка скопирована");
+    } else {
+      $("#friend-url").focus(); $("#friend-url").select(); toast("Скопируйте выделенную ссылку");
+    }
+  });
+  $("#friend-share").addEventListener("click",()=>{
+    if (demoMode) return toast("Демо · Отправка приглашений отключена");
+    const link = encodeURIComponent(state.me.referral.link);
+    const text = encodeURIComponent("Попробуй FoxySave — личный архив переписок в Telegram.");
+    openLink("https://t.me/share/url?url="+link+"&text="+text);
+  });
+  document.addEventListener("visibilitychange",()=>{
+    if (!document.hidden && !friendsView.hidden) loadFriends();
+  });
+  $("#plan-action").addEventListener("click", openPremium);
+  $("#invite-action").addEventListener("click", openFriends);
+
+  function savedLabel(n) {
+    const digit = n % 10, pair = n % 100;
+    const word = pair >= 11 && pair <= 14 ? "сообщений" :
+      digit === 1 ? "сообщение" : digit >= 2 && digit <= 4 ? "сообщения" : "сообщений";
+    return num(n) + " " + word;
+  }
+  $("#find-text").addEventListener("click", () => {
+    if (!state.me.premium) return openPremium();
+    setTab("search");
+    $("#gq").focus();
+  });
+  $("#find-name").addEventListener("click", () => {
+    const field = $("#name-field");
+    field.hidden = !field.hidden;
+    $("#find-name").setAttribute("aria-expanded", String(!field.hidden));
+    if (field.hidden) {
+      $("#q").value = "";
+      renderList(false);
+    } else $("#q").focus();
+    buzz();
+  });
+
   SHOW.chats = async () => {
-    const box = $("#list"), field = $("#q").parentElement;
-    if (!state.me.premium) {
-      $("#chat-filters").hidden = true;
-      field.style.display = "none";
+    const box = $("#list"), me = state.me;
+    updateCarousel(me);
+    $("#archive-tools").hidden = !me.premium;
+    if (!me.premium) {
       return lockCard(box, "Переписки, удалённые и изменённые сообщения доступны с Premium.");
     }
-    field.style.display = "";
-    $("#chat-filters").hidden = false;
+
     if (state.chatsLoaded) return renderList(false);
     skeleton(box);
     try { await loadChats(true); } catch (e) {
@@ -342,13 +739,13 @@
       failBox(box, SHOW.chats);
     }
   };
-  attachPull($("#list"), () => loadChats(false));
+  attachPull($("#archive-scroll"), () => state.me?.premium && loadChats(false));
 
   // ───── вкладка «Поиск» ─────
   const recent = {
-    get() { try { const value = JSON.parse(localStorage.getItem("rq") || "[]"); return Array.isArray(value) ? value.filter((q) => typeof q === "string").slice(0, 8) : []; } catch (e) { return []; } },
-    add(q) { try { localStorage.setItem("rq", JSON.stringify([q, ...this.get().filter((x) => x !== q)].slice(0, 8))); } catch (e) {} },
-    clear() { try { localStorage.removeItem("rq"); } catch (e) {} },
+    get() { if (preference("forget")) return []; try { const value = JSON.parse(localStorage.getItem(prefKey("rq")) || "[]"); return Array.isArray(value) ? value.filter((q) => typeof q === "string").slice(0, 8) : []; } catch (e) { return []; } },
+    add(q) { if (preference("forget")) return; try { localStorage.setItem(prefKey("rq"), JSON.stringify([q, ...this.get().filter((x) => x !== q)].slice(0, 8))); } catch (e) {} },
+    clear() { try { localStorage.removeItem(prefKey("rq")); localStorage.removeItem("rq"); } catch (e) {} },
   };
 
   function snipNode(r) {
@@ -373,7 +770,7 @@
   }
 
   function searchHistory(box, params, isCurrent, onPick) {
-    const results = h("div"), footer = h("div");
+    const results = h("div"), footer = h("div", { class: "search-footer" });
     box.replaceChildren(results, footer);
 
     async function load(before) {
@@ -403,7 +800,7 @@
     const box = $("#gres"), list = recent.get();
     box.replaceChildren();
     if (!list.length) {
-      box.append(emptyBox("Ничего не теряется", "Ищите по сохранённому тексту, даже если сообщение удалили. Введите хотя бы две буквы.", "peppermint.webp"));
+      box.append(emptyBox("Поиск по архиву", "Введите хотя бы два символа. Поиск учитывает и удалённые сообщения.", "search"));
       return;
     }
     box.append(h("div", { class: "chips-title" }, h("span", {}, "Недавние запросы"),
@@ -432,6 +829,108 @@
     renderRecent();
   };
 
+  // Открытая лента обновляется общим таймером приложения.
+  const feed = { mode:"all", token:0, busy:false, stamp:null, next:null, items:[], pending:null };
+  const eventBox = $("#event-list");
+  function liveStatus(value, ok) {
+    $("#live-status").textContent = value;
+    $("#live-status").classList.toggle("ok", ok);
+  }
+  function eventCard(e, fresh) {
+    const deleted = e.kind === "deleted";
+    const av = h("div", {class:"avatar"});
+    paint(av, e.chat_name);
+    avatarPhoto(av, e.chat_id);
+    const title = h("div",{class:"event-heading"},av,
+      h("div",{class:"event-identity"},h("b",{class:"name"},e.chat_name),
+        h("span",{class:"event-kind"},deleted ? "Сообщение удалено" : "Сообщение изменено")),
+      h("time",{datetime:e.date},hhmm(e.date)),h("span",{class:"event-arrow","aria-hidden":"true"},"›"));
+    const text = e.text || TYPE[e.type] || "Без текста";
+    const body = deleted ? h("div",{class:"event-text"},text) :
+      h("div",{class:"event-diff"},versionText(e.previous,text,"del"),versionText(text,e.previous,"ins"));
+    return h("button",{class:"event-card " + e.kind + (fresh?" incoming":""),
+      onclick:()=>openChatById(e.chat_id,e.chat_name,e.id)},title,body);
+  }
+  function drawEvents(fresh = new Set()) {
+    const fragment = document.createDocumentFragment();
+    let lastDay;
+    for (const e of feed.items) {
+      const day = dayLabel(new Date(e.date));
+      if (day !== lastDay) fragment.append(h("h2",{class:"event-day"},day));
+      lastDay = day;
+      fragment.append(eventCard(e,fresh.has(e.key)));
+    }
+    if (!feed.items.length) fragment.append(emptyBox("Пока нет событий",
+      "Здесь появятся правки и удаления из сохранённых переписок."));
+    if (feed.next) fragment.append(h("button",{class:"more",onclick:()=>readEvents("older")},"Показать ещё"));
+    eventBox.replaceChildren(fragment);
+  }
+  function acceptEvents(data, older=false) {
+    const known = new Set(feed.items.map(e=>e.key));
+    const fresh = new Set(!older && feed.stamp !== null ? data.items.filter(e=>!known.has(e.key)).map(e=>e.key) : []);
+    if (older) feed.items.push(...data.items.filter(e=>!known.has(e.key)));
+    else {
+      feed.stamp = data.stamp;
+      feed.items = data.items;
+      eventBox.scrollTop = 0;
+      feed.pending = null;
+      $("#event-new").hidden = true;
+    }
+    feed.next = data.next;
+    drawEvents(fresh);
+  }
+  $("#event-new").addEventListener("click", () => {
+    if (feed.pending) acceptEvents(feed.pending);
+  });
+  async function readEvents(action) {
+    if (feed.busy || state.tab !== "events" || !state.me.premium) return;
+    const token = feed.token;
+    feed.busy = true;
+    const params = {mode:feed.mode};
+    if (action === "older") params.before = feed.next;
+    if (action === "poll") params.stamp = feed.stamp;
+    try {
+      const data = await api("/api/events",params);
+      if (token !== feed.token || state.tab !== "events") return;
+      liveStatus("LIVE",true);
+      if (data.same) return;
+      if (action === "poll" && (eventBox.scrollTop > 40 || state.cur || eventBox.contains(document.activeElement))) {
+        feed.pending = data;
+        $("#event-new").hidden = false;
+      } else acceptEvents(data,action==="older");
+    } catch (e) {
+      if (token !== feed.token || state.tab !== "events") return;
+      if (e.premium) { state.me.premium = false; SHOW.events(); return; }
+      liveStatus("Нет связи",false);
+      if (feed.stamp === null) failBox(eventBox,SHOW.events);
+      else if (action === "older") toast("Не удалось загрузить события");
+    } finally { if (token === feed.token) feed.busy = false; }
+  }
+  SHOW.events = () => {
+    feed.token++;
+    Object.assign(feed,{items:[],busy:false,next:null,stamp:null,pending:null});
+    $("#event-new").hidden = true;
+    $("#event-filters").hidden = !state.me.premium;
+    eventBox.scrollTop = 0;
+    if (!state.me.premium) {
+      liveStatus("",false);
+      return lockCard(eventBox,"Лента правок и удалений доступна с Premium.");
+    }
+    liveStatus("Обновляем…",false);
+    skeleton(eventBox,4);
+    readEvents("first");
+  };
+  $$("[data-event]").forEach(b=>b.addEventListener("click",()=>{
+    if (feed.mode === b.dataset.event) return;
+    feed.mode=b.dataset.event;
+    $$("[data-event]").forEach(x=>{
+      x.classList.toggle("on",x===b);
+      x.setAttribute("aria-pressed",String(x===b));
+    });
+    buzz();
+    SHOW.events();
+  }));
+
   function openChatById(chatId, name, jumpId) {
     const c = state.chats.find((x) => x.id === chatId) || { id: chatId, name, username: null };
     openChat(c, jumpId);
@@ -447,7 +946,7 @@
       if (state.tab !== "important") return;
       box.replaceChildren();
       if (!data.items.length) {
-        box.append(emptyBox("Пока пусто", "Нажмите на сообщение в переписке и выберите «В важные».", "peppermint.webp"));
+        box.append(emptyBox("Пока пусто", "Нажмите на сообщение в переписке и выберите «В важные»."));
         return;
       }
       data.items.forEach((m, i) => {
@@ -457,7 +956,7 @@
         const text = m.text || TYPE[m.type] || "Сообщение";
         const star = h("button", { class: "mini-btn", "aria-label": "Убрать из важных", onclick: async (e) => {
           e.stopPropagation();
-          try { await post("/api/bookmark", { id: m.id }); item.remove(); buzz(); toast("Убрано из важных"); } catch (err) { toast("Не получилось"); }
+          try { await post("/api/bookmark", { id: m.id }); item.remove(); if (!box.querySelector(".item")) SHOW.important(); buzz(); toast("Убрано из важных"); } catch (err) { toast("Не получилось"); }
         } }, "★");
         const item = h("div", { class: "item res", role: "button", tabindex: "0", onclick: () => { buzz(); openChatById(m.chat_id, m.chat_name, m.id); } },
           av,
@@ -465,7 +964,12 @@
             h("div", { class: "row" }, h("span", { class: "name" }, m.chat_name), h("span", { class: "time" }, timeLabel(m.date))),
             h("div", { class: "snip" }, text), m.deleted ? h("span", { class: "tagdel" }, "удалено") : null),
           star);
-        item.style.animationDelay = Math.min(i, 10) * 25 + "ms";
+        item.addEventListener("keydown", e => {
+          if (e.target === item && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            item.click();
+          }
+        });
         box.append(item);
       });
     } catch (e) {
@@ -503,69 +1007,155 @@
     return h("button", { class: "linkrow", onclick: () => { buzz(); openLink(url); } }, h("span", {}, label), h("span", {}, "›"));
   }
 
+  // Настройки относятся только к текущему аккаунту в этом браузере.
+  const prefKey = name => "loggy:" + state.me.id + ":" + name;
+  function preference(key) {
+    try { return localStorage.getItem(prefKey(key)) === "1"; }
+    catch { return key === "forget"; }
+  }
+  function changePref(key, on) {
+    try { localStorage.setItem(prefKey(key), on ? "1" : "0"); }
+    catch (e) { toast("Не удалось сохранить настройку на устройстве"); throw e; }
+  }
+  function privacyCard(me) {
+    const clearSearch = () => {
+      recent.clear();
+      $("#gq").value = "";
+      state.gToken++;
+      $("#gres").replaceChildren();
+      toast("История поиска очищена");
+    };
+    const command = (title, cmd) => h("button",{class:"linkrow",onclick:async()=>{
+      toast(await copyText(cmd) ? "Команда скопирована. Отправьте её боту." : cmd);
+    }},h("span",{},title),h("code",{},cmd));
+    return h("div",{class:"card privacy-card",id:"privacy-card",tabindex:"-1"},
+      h("h3",{},"Конфиденциальность"),
+      switchRow("Скрывать текст в списке чатов",null,preference("hide"),v=>{
+        changePref("hide",v);
+        if (state.chatsLoaded && state.me.premium) renderList(false);
+      }),
+      switchRow("Сохранять историю поиска",null,!preference("forget"),v=>{
+        changePref("forget",!v);
+        if (!v) clearSearch();
+      }),
+      h("p",{class:"hint-line"},"Эти настройки действуют на этом устройстве."),
+      h("button",{class:"linkrow clear-recent",onclick:clearSearch},"Очистить историю поиска"),
+      h("h3",{},"Хранение данных"),
+      h("p",{class:"hint-line"},me.retention_days > 0 ?
+        "Переписки хранятся " + me.retention_days + " дн. Важные сообщения остаются." :
+        "Автоматическое удаление по сроку отключено."),
+      h("p",{class:"hint-line"},"Нажмите, чтобы скопировать команду, и отправьте её боту. Удаление требует подтверждения."),
+      command("Экспорт","/export"),command("Очистка архива","/delete_my_data"));
+  }
+
+  let profilePeriod = 7;
+  function activityCard() {
+    const card = h("div",{class:"card activity"});
+    const plot = h("div",{class:"activity-body"});
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    let days = [], zone;
+    const dateOf = d => new Date(d.date+"T12:00:00");
+    const count = d => d.incoming + d.outgoing;
+    const short = d => dateOf(d).toLocaleDateString("ru-RU",{day:"numeric",month:"short"});
+    const range = h("div",{class:"period",role:"group","aria-label":"Период активности"},
+      [7,30].map(n=>h("button",{"data-period":n,onclick:()=>{
+        if (days.length) { profilePeriod=n; buzz(); draw(); }
+      }},n+" дн.")));
+    function draw() {
+      const rows = days.slice(-profilePeriod);
+      const total = rows.reduce((acc,r)=>acc+count(r),0);
+      const high = Math.max(1,...rows.map(count));
+      for (const b of range.children) b.setAttribute("aria-pressed", String(+b.dataset.period===profilePeriod));
+      const detail = h("div",{class:"activity-detail","aria-live":"polite"});
+      const chart = h("div",{class:"columns",role:"group","aria-label":"По дням"});
+      const describe = row => short(row) + ", получено " + row.incoming + ", отправлено " + row.outgoing;
+      function choose(row,index) {
+        Array.from(chart.children).forEach((el,i)=>el.setAttribute("aria-pressed",String(i===index)));
+        detail.replaceChildren(h("b",{},short(row)),h("span",{class:"received"},"Входящие ",h("b",{},num(row.incoming))),
+          h("span",{class:"sent"},"Исходящие ",h("b",{},num(row.outgoing))));
+      }
+      rows.forEach((r,i)=>{
+        const bar = h("span",{class:"day-bar",style:"height:"+Math.max(3,100*count(r)/high)+"%"},
+          h("i",{style:"height:"+(count(r)?100*r.outgoing/count(r):0)+"%"}));
+        const day = dateOf(r);
+        const label = rows.length===7 ? day.toLocaleDateString("ru-RU",{weekday:"short"}) : day.getDate();
+        chart.append(h("button",{"aria-label":describe(r),title:describe(r),onclick:()=>choose(r,i)},
+          h("span",{class:"bar-rail"},bar),h("small",{},label)));
+      });
+      const time = short(rows[0]) + " — " + short(rows[rows.length-1]);
+      plot.replaceChildren(h("div",{class:"period-total"},h("b",{},savedLabel(total)),h("small",{},time)),
+        chart,detail);
+      if (zone && zone!==tz) plot.append(h("small",{class:"hint-line"},"Часовой пояс: "+zone));
+      choose(rows[rows.length-1],rows.length-1);
+      chart.scrollLeft=chart.scrollWidth;
+    }
+    async function load() {
+      plot.replaceChildren(h("p",{class:"hint-line"},"Загружаем статистику…"));
+      try {
+        const data = await api("/api/activity",{tz});
+        if (!card.isConnected) return;
+        days = data.days;
+        zone = data.tz;
+        draw();
+      } catch {
+        plot.replaceChildren(h("button",{class:"cta ghost",onclick:load},"Загрузить статистику снова"));
+      }
+    }
+    card.append(h("div",{class:"activity-head"},h("h3",{},"Активность"),range),plot);
+    load();
+    return card;
+  }
+
   SHOW.profile = () => {
-    const me = state.me, box = $("#prof");
-    const av = h("div", { class: "avatar" });
-    paint(av, me.name || me.username || "?");
-    avatarPhoto(av, me.id);
-    const status = me.premium
-      ? h("span", { class: "pill ok" }, me.forever ? "Premium навсегда" : "Premium до " + fmtDate(me.until))
-      : h("span", { class: "pill no" }, "Premium не активен");
-    const cards = [];
-
-    const head = [h("div", { class: "me" }, av,
-      h("div", {}, h("b", {}, me.name || "Без имени"), h("small", {}, me.username ? "@" + me.username : "ID " + me.id), status))];
-    if (me.trial && me.trial.available) head.push(h("button", { class: "cta green", onclick: startTrial }, `Попробовать бесплатно: ${me.trial.days} дн.`));
-    if (!me.premium) head.push(h("button", { class: "cta", onclick: () => openBot("premium") }, "Получить Premium"));
-    else if (!me.forever) head.push(h("button", { class: "cta ghost", onclick: () => openBot("premium") }, "Продлить Premium"));
-    if (!me.connected) head.push(h("p", { class: "hint-line" }, "Бот ещё не подключён: Настройки Telegram → Автоматизация чатов."));
-    cards.push(h("div", { class: "card profile-hero" }, head));
-    cards.push(h("div", { class: "card connection-card" },
-      h("div", { class: "connection-symbol" }, icon("shield")),
-      h("div", {}, h("b", {}, me.connected ? "Бот подключён" : "Нужно подключение"),
-        h("p", {}, me.connected ? "Состояние подключения к Telegram. Права бота проверяются в настройках автоматизации."
-          : "Откройте настройки Telegram → Автоматизация чатов и подключите бота."))));
-
+    const me=state.me, box=$("#prof"), cards=[];
+    const av=h("div",{class:"avatar"});
+    paint(av,me.name||me.username);
+    avatarPhoto(av,me.id);
+    $("#profile-connection").textContent=demoMode?"Демо":me.connected?"Подключён":"Не подключён";
+    $("#profile-connection").classList.toggle("ok",me.connected);
+    const status = me.forever ? "Навсегда" : me.premium && me.until ?
+      "До " + fmtDate(me.until) : me.trial?.available ? "Бесплатно " + me.trial.days + " дн." : "Все тарифы";
+    cards.push(h("div",{class:"card account"},
+      h("div",{class:"sky"},h("img",{src:"/static/img/stargazer.webp",alt:""}),
+        h("div",{class:"identity"},av,h("b",{},me.name||"Без имени"),h("small",{},me.username?"@"+me.username:"ID "+me.id))),
+      h("button",{class:"manage-plan",onclick:openPremium},
+        h("b",{},"★ Premium"),h("span",{},status),h("span",{"aria-hidden":"true"},"›"))));
+    if (!me.connected) cards.push(h("p",{class:"card"},"Чтобы сохранять сообщения, подключите бота в настройках Telegram → Автоматизация чатов."));
     if (me.premium && me.stats) {
-      const st = me.stats;
-      cards.push(h("div", { class: "card" }, h("h3", {}, "Статистика"), h("div", { class: "stats" },
-        [["Сохранено", st.saved], ["Удалено собеседниками", st.deleted], ["Изменено", st.edits], ["В важных", st.bookmarks]]
-          .map(([t, v]) => h("div", { class: "stat" }, h("b", {}, num(v)), h("span", {}, t))))));
+      cards.push(activityCard());
+      const st=me.stats;
+      cards.push(h("div",{class:"card totals"},h("h3",{},"Весь архив"),
+        h("div",{class:"stats"},[
+          ["Сохранено",st.saved,"chats"],["Удалено",st.deleted,"deleted"],
+          ["Изменено",st.edits,"edited"],["Важные",st.bookmarks,"important"]
+        ].map(([label,n,target])=>h("button",{class:"stat",onclick:()=>{
+          if (target==="edited" || target==="deleted") {
+            feed.mode=target;
+            $$("[data-event]").forEach(b=>{
+              b.classList.toggle("on",b.dataset.event===target);
+              b.setAttribute("aria-pressed",String(b.dataset.event===target));
+            });
+            setTab("events");
+          } else setTab(target);
+        }},h("b",{},num(n)),h("span",{},label)))),
+        h("p",{class:"hint-line"},"Удаления и правки считаются по входящим сообщениям. Каждое сообщение учитывается один раз.")));
     }
-
-    if (me.premium) {
-      const s = me.settings;
-      cards.push(h("div", { class: "card" }, h("h3", {}, "Уведомления в боте"),
-        switchRow("Об удалённых сообщениях", null, s.notify_deleted, (v) => saveSetting({ notify_deleted: v })),
-        switchRow("Об изменённых сообщениях", null, s.notify_edited, (v) => saveSetting({ notify_edited: v }))));
-    }
-
-    const ref = me.referral;
-    const shareText = "Бот, который сохраняет удалённые и изменённые сообщения";
-    cards.push(h("div", { class: "card" }, h("h3", {}, "Пригласить друзей"),
-      h("div", {}, ref.bonus_per_invite > 0
-        ? `Когда приглашённый впервые оплатит Premium, вы получите +${ref.bonus_per_invite} дн.`
-        : "Поделитесь ботом с друзьями."),
-      h("div", { class: "reflink" },
-        h("button", { class: "cta ghost", onclick: async () => { toast((await copyText(ref.link)) ? "Ссылка скопирована" : "Не удалось скопировать"); buzz(); } }, "Скопировать ссылку")),
-      h("button", { class: "cta green", onclick: () => {
-        buzz();
-        openLink("https://t.me/share/url?url=" + encodeURIComponent(ref.link) + "&text=" + encodeURIComponent(shareText));
-      } }, "Поделиться"),
-      h("div", { class: "hint-line" }, `Перешли: ${ref.invited} · Оплатили: ${ref.paid}` + (ref.bonus_per_invite > 0 ? ` · Начислено: ${ref.bonus_days} дн.` : ""))));
-
+    cards.push(privacyCard(me));
+    if (me.premium) cards.push(h("div",{class:"card"},h("h3",{},"Уведомления в боте"),
+      switchRow("Об удалённых сообщениях",null,me.settings.notify_deleted,v=>saveSetting({notify_deleted:v})),
+      switchRow("Об изменённых сообщениях",null,me.settings.notify_edited,v=>saveSetting({notify_edited:v}))));
+    cards.splice(1,0,h("button",{class:"card",id:"invite-card",onclick:openFriends},
+      h("img",{src:"/static/img/friends.webp",alt:""}),
+      h("span",{},h("b",{},"Друзья"),h("small",{id:"invite-summary"},inviteSummary(me.referral))),
+      h("span",{"aria-hidden":"true"},"›")));
     const info = [];
-    if (window.Snow) info.push(switchRow("Снег на фоне", "Не перекрывает сообщения и кнопки", window.Snow.isOn(), (v) => window.Snow.set(v)));
-    if (me.retention_days > 0) {
-      info.push(h("p", { class: "hint-line" }, `Переписки хранятся ${me.retention_days} дн., затем удаляются. «Важные» остаются.`));
-    }
     const L = me.links || {};
     if (L.privacy) info.push(linkRow("Политика конфиденциальности", L.privacy));
     if (L.terms) info.push(linkRow("Пользовательское соглашение", L.terms));
     if (L.support) info.push(linkRow("Поддержка", L.support));
-    if (info.length) cards.push(h("div", { class: "card" }, h("h3", {}, "Ещё"), info));
+    if (info.length) cards.push(h("div", { class: "card" }, h("h3", {}, "Данные и помощь"), info));
 
-    cards.push(h("div", { class: "foot" }, "LoggySave"));
+    cards.push(h("div", { class: "foot" }, "FoxySave"));
     box.replaceChildren(...cards);
   };
 
@@ -588,7 +1178,7 @@
     let el;
     if (m.type === "photo") {
       el = h("img", { class: "media", src, loading: "lazy", alt: "" });
-      el.addEventListener("click", () => openLightbox(src));
+      el.addEventListener("click", () => openLightbox(m));
     } else if (m.type === "video") {
       el = h("video", { class: "media", src, controls: "", playsinline: "", preload: "metadata" });
     } else if (m.type === "video_note") {
@@ -605,23 +1195,42 @@
     return el;
   }
 
+  function eventTime(date) {
+    return date ? dayLabel(new Date(date)) + " · " + hhmm(date) : "";
+  }
   function bubble(m, tight) {
-    const isSticker = m.type === "sticker";
     const kids = [];
-    if (m.media && !isSticker) kids.push(mediaNode(m));
-    if (m.text) kids.push(h("div", { class: "txt" + (isSticker ? " big" : "") }, m.text));
-    if (!kids.length) kids.push(h("div", { class: "txt" }, "Сообщение без текста"));
-    const meta = h("div", { class: "meta" },
-      m.star ? h("span", { class: "tag star" }, "★") : null,
-      m.deleted ? h("span", { class: "tag del" }, "удалено") : null,
-      m.edited ? h("button", { class: "tag edit", onclick: () => openHistory(m) }, "изменено") : null,
-      h("span", {}, hhmm(m.date)));
-    const el = h("div", { class: "msg" + (m.out ? " out" : "") + (m.deleted ? " deleted" : "") + (tight ? " tight" : ""), "data-id": String(m.id) }, kids, meta);
-    el.addEventListener("click", (e) => {
-      if (e.target.closest("button, audio, video, a") || e.target.matches("img.media")) return;
-      openActions(m);
+    if (m.deleted) kids.push(h("div", {class:"removed-line"}, icon("trash"), "Удалено",
+      m.deleted_at ? h("span",{}, eventTime(m.deleted_at)) : null));
+    if (m.media && m.type !== "sticker") kids.push(mediaNode(m));
+    if (m.text) kids.push(h("div", {class:"txt" + (m.type === "sticker" ? " big" : "")}, m.text));
+    else if (!m.media || m.type === "sticker") kids.push(h("div",{class:"txt"},TYPE[m.type] || "Без текста"));
+    const meta = h("div", {class:"meta"},
+      m.star ? h("span",{class:"tag star","aria-label":"В важных"},"★") : null,
+      m.edited ? h("button",{class:"tag edit",onclick:()=>openHistory(m)},
+        icon("history"),m.versions > 1 ? "Правки · " + m.versions : "Изменено") : null,
+      h("span",{},hhmm(m.date)),
+      h("button",{class:"msg-more","aria-label":"Действия с сообщением",onclick:()=>openActions(m)},"•••"));
+    const el = h("div",{class:"msg"+(m.out?" out":"")+(m.deleted?" deleted":"")+(tight?" tight":""),"data-id":m.id},kids,meta);
+    const interactive = e => e.target.closest("button,audio,video,a,img");
+    el.addEventListener("click", e=>{
+      if (!interactive(e) && !window.getSelection()?.toString()) openActions(m);
+    });
+    el.addEventListener("contextmenu", e=>{
+      if (!interactive(e)) { e.preventDefault(); openActions(m); }
     });
     return el;
+  }
+
+  function mediaTile(m) {
+    const label = TYPE[m.type] || "Файл";
+    const photo = m.type === "photo" && m.url;
+    const fallback = () => h("span",{class:"file-symbol"},icon("file"),label);
+    const preview = photo ? h("img",{src:m.url,loading:"lazy",alt:""}) : fallback();
+    if (photo) preview.onerror = () => preview.replaceWith(fallback());
+    return h("button",{class:"media-tile","data-id":m.id,"aria-label":label+" · "+eventTime(m.date),
+      onclick:()=> photo ? openLightbox(m) : openActions(m,true)},preview,
+      h("span",{class:"tile-time"},m.deleted ? icon("trash") : null,m.star ? "★ " : "",hhmm(m.date)));
   }
 
   function renderThread(opts) {
@@ -631,16 +1240,22 @@
     thread.replaceChildren();
     if (state.more) thread.append(h("button", { class: "more", onclick: loadOlder }, "Показать ранние"));
     let day = null, prev = null;
-    const visible = state.msgs.filter((m) => state.messageFilter === "all"
-      || (state.messageFilter === "deleted" && m.deleted)
-      || (state.messageFilter === "edited" && m.edited)
-      || (state.messageFilter === "media" && m.media));
-    if (state.messageFilter !== "all") thread.append(h("div", { class: "filter-note" }, "Фильтр по загруженным сообщениям. Ранние можно загрузить выше."));
-    if (!visible.length) thread.append(emptyBox("Пока нет сообщений", state.messageFilter === "all" ? "Сообщения появятся после сохранения." : "В загруженной части переписки нет совпадений."));
+    const visible = state.msgs;
+    const gallery=state.messageFilter==="media";
+    let grid;
+    if (!visible.length) {
+      const title={all:"Пока нет сообщений",deleted:"Нет удалённых сообщений",edited:"Нет правок",media:"Пока нет медиа"};
+      thread.append(emptyBox(title[state.messageFilter], "Здесь появятся сохранённые сообщения этого чата."));
+    }
     for (const m of visible) {
       const d = new Date(m.date);
       const newDay = !day || !sameDay(day, d);
       if (newDay) { day = d; thread.append(h("div", { class: "day" }, dayLabel(d))); }
+      if (gallery) {
+        if (newDay) { grid=h("div",{class:"media-grid"}); thread.append(grid); }
+        grid.append(mediaTile(m));
+        continue;
+      }
       const tight = !newDay && prev && prev.out === m.out && (d - new Date(prev.date)) < 180000;
       thread.append(bubble(m, tight));
       prev = m;
@@ -671,10 +1286,12 @@
     state.msgs = [...map.values()].sort((a, b) => a.id - b.id);
   }
 
-  async function openChat(c, jumpId) {
+  async function openChat(c, jumpId, mode="all") {
+    c = {...c}; // unique request identity even when switching filters in the same chat
     buzz();
     state.cur = c;
-    state.messageFilter = "all";
+    state.messageFilter = mode;
+    state.more = false;
     syncMessageFilters();
     state.msgs = [];
     state.stamp = null;
@@ -684,16 +1301,25 @@
     $("#c-name").textContent = chatTitle(c);
     $("#c-sub").textContent = c.username ? "@" + c.username : "Сохранённая переписка";
     closeChatSearch();
+    thread.classList.remove("thread-enter");
     skeleton(thread, 5);
     setChatVisible(true);
     try {
-      const data = await api("/api/messages", jumpId ? { chat_id: c.id, around: jumpId } : { chat_id: c.id, limit: 50 });
+      const data = await api("/api/messages", jumpId ? { chat_id: c.id, around: jumpId } : { chat_id: c.id, mode, limit: 50 });
       if (state.cur !== c) return;
+      if (jumpId && !data.messages.some(m => m.id === jumpId)) {
+        closeChat();
+        toast("Сообщения уже нет в архиве");
+        return;
+      }
       state.msgs = data.messages;
       state.more = data.more;
       state.stamp = data.stamp;
+      if (!jumpId) thread.classList.add("thread-enter");
+      setTimeout(()=>{if(state.cur===c) thread.classList.remove("thread-enter");},300);
       renderThread(jumpId ? { focus: jumpId } : { keep: "bottom" });
     } catch (e) {
+      if (state.cur !== c) return;
       if (e.premium) { state.me.premium = false; closeChat(); return setTab("chats", true); }
       toast("Не удалось открыть переписку");
       closeChat();
@@ -705,7 +1331,7 @@
     const cur = state.cur;
     state.olderLoading = true;
     try {
-      const data = await api("/api/messages", { chat_id: cur.id, limit: 50, before: state.msgs[0].id });
+      const data = await api("/api/messages", { chat_id: cur.id, mode: state.messageFilter, limit: 50, before: state.msgs[0].id });
       if (state.cur !== cur) return;
       state.more = data.more;
       merge(data.messages);
@@ -715,12 +1341,15 @@
   }
 
   function closeChat() {
+    thread.querySelectorAll("video,audio").forEach(el => el.pause());
+    setTimeout(()=>{if (!state.cur) thread.replaceChildren();}, 300);
     state.cur = null;
     state.detached = false;
     closeChatSearch();
     closeSheet();
     setChatVisible(false);
     if (state.tab === "chats" && state.chatsLoaded) renderList(false);
+    if (state.tab === "important") SHOW.important();
   }
   $("#back").addEventListener("click", closeChat);
   function syncMessageFilters() {
@@ -731,13 +1360,13 @@
     });
   }
   $$("[data-message-filter]").forEach((button) => button.addEventListener("click", () => {
-    state.messageFilter = button.dataset.messageFilter;
-    syncMessageFilters();
-    buzz();
-    renderThread({ keep: "top" });
+    if (state.cur && state.messageFilter !== button.dataset.messageFilter) openChat(state.cur, null, button.dataset.messageFilter);
   }));
 
   function goBack() {
+    if (!friendsView.hidden) return closeFriends();
+    if (!premiumScreen.hidden) return closePremium();
+    if (advent.visible) return closeAdvent();
     if ($("#sheet").classList.contains("on") || $("#lightbox").classList.contains("on")) return closeSheet();
     if ($("#c-search").classList.contains("on")) return closeChatSearch();
     if (state.cur) closeChat();
@@ -781,70 +1410,151 @@
   }
 
   // ───── шторка с действиями, история правок, просмотр фото ─────
-  let sheetFocus = null;
+  let sheetFocus = null, sheetTicket = 0;
   function closeSheet() {
-    $("#sheet").classList.remove("on"); $("#sheet-bg").classList.remove("on"); $("#lightbox").classList.remove("on");
-    $("#sheet").inert = true; $("#lightbox").inert = true;
-    if (sheetFocus && sheetFocus.isConnected) sheetFocus.focus();
+    ++sheetTicket;
+    for (const id of ["#sheet","#lightbox"]) {
+      const box = $(id);
+      box.classList.remove("on");
+      box.inert = true;
+      box.querySelectorAll("video,audio").forEach(el => el.pause());
+    }
+    $("#sheet-bg").classList.remove("on");
+    $("#lightbox").onkeydown = null;
+    $("#lightbox").replaceChildren();
+    setTimeout(()=>{if ($("#sheet").inert) $("#sheet").replaceChildren();},300);
+    if (sheetFocus?.isConnected) sheetFocus.focus({preventScroll:true});
+    sheetFocus = null;
   }
   $("#sheet-bg").addEventListener("click", closeSheet);
-  $("#lightbox").addEventListener("click", closeSheet);
-
-  function openSheet(...kids) {
-    sheetFocus = document.activeElement;
-    $("#sheet").inert = false;
-    $("#sheet").replaceChildren(h("button", { class: "sheet-close", onclick: closeSheet, "aria-label": "Закрыть" }, "Закрыть"), ...kids);
-    $("#sheet").classList.add("on");
+  function openSheet(title, ...kids) {
+    ++sheetTicket;
+    const box = $("#sheet");
+    if (box.inert) sheetFocus = document.activeElement;
+    box.inert = false;
+    box.setAttribute("aria-label",title);
+    box.replaceChildren(h("div",{class:"sheet-head"},h("h3",{},title),
+      h("button",{class:"sheet-close",onclick:closeSheet,"aria-label":"Закрыть"},"×")),...kids);
+    box.classList.add("on");
     $("#sheet-bg").classList.add("on");
-    $("#sheet button").focus();
+    box.scrollTop = 0;
+    box.querySelector("button").focus({preventScroll:true});
   }
-
-  function act(label, fn, danger) {
-    return h("button", { class: "act" + (danger ? " danger" : ""), onclick: fn }, label);
+  function act(symbol,label,fn) {
+    return h("button",{class:"act",onclick:fn},icon(symbol),label);
   }
-
-  function openActions(m) {
+  function openActions(m, preview=false) {
     buzz();
-    const kids = [h("h3", {}, "Сообщение")];
-    const body = m.text || TYPE[m.type] || "Сообщение";
-    kids.push(h("div", { class: "quote" }, body.length > 200 ? body.slice(0, 200) + "…" : body));
-    kids.push(act(m.star ? "★ Убрать из важных" : "☆ В важные", async () => {
-      try {
-        const r = await post("/api/bookmark", { id: m.id });
-        m.star = r.star;
-        closeSheet();
-        notify("success");
-        toast(r.star ? "Добавлено в важные" : "Убрано из важных");
-        renderThread();
-      } catch (e) {
-        toast(e.status === 409 ? "Достигнут лимит важных сообщений" : "Не получилось");
-      }
-    }));
-    if (m.text) kids.push(act("Копировать текст", async () => {
+    const chat = state.cur;
+    const kids = [h("div",{class:"quote"},h("small",{},m.out?"Вы":chatTitle(chat)," · ",eventTime(m.date)),
+      m.deleted ? h("strong",{},"Удалено",m.deleted_at ? " · "+eventTime(m.deleted_at):"") : null,
+      m.text || TYPE[m.type] || "Без текста")];
+    if (preview && m.url && !["document","sticker"].includes(m.type)) kids.push(mediaNode(m));
+    if (m.edited || m.versions) kids.push(act("history","История правок",()=>openHistory(m)));
+    if (m.text) kids.push(act("copy","Копировать текст",async()=>{
       closeSheet();
-      toast((await copyText(m.text)) ? "Скопировано" : "Не удалось скопировать");
+      toast(await copyText(m.text) ? "Скопировано" : "Не удалось скопировать");
     }));
-    if (m.edited || m.versions > 0) kids.push(act("История правок", () => openHistory(m)));
-    if (m.media && m.url && m.type !== "sticker") kids.push(act("Открыть файл", () => { closeSheet(); openLink(location.origin + m.url); }));
-    openSheet(...kids);
+    kids.push(act("star",m.star?"Убрать из важных":"В важные",async e=>{
+      const btn=e.currentTarget, ticket=sheetTicket;
+      if (btn.disabled) return;
+      btn.disabled=true;
+      try {
+        const r=await post("/api/bookmark",{id:m.id});
+        if (state.cur!==chat) return;
+        const row=state.msgs.find(x=>x.id===m.id);
+        if (row) row.star=r.star;
+        if (ticket===sheetTicket) closeSheet();
+        notify("success");
+        toast(r.star?"Добавлено в важные":"Убрано из важных");
+        renderThread();
+      } catch(e) { toast(e.status===409?"Достигнут лимит важных сообщений":"Не получилось"); }
+      finally {btn.disabled=false;}
+    }));
+    if (m.media && m.url && m.type==="photo") kids.push(act("photo","Посмотреть фото",()=>{closeSheet();openLightbox(m);}));
+    if (m.media && m.url && m.type!=="sticker" && !demoMode) kids.push(act("file","Открыть файл",()=>{closeSheet();openLink(location.origin+m.url);}));
+    if (state.messageFilter!=="all") kids.push(act("archive","Показать в чате",()=>{closeSheet();openChat(chat,m.id);}));
+    openSheet("Сообщение",...kids);
+  }
+
+  // Подсвечиваем фрагмент между общими началом и концом двух редакций.
+  function versionText(text, other, tag) {
+    const words = s => (s || "").split(/(\s+)/u);
+    const a = words(text), b = words(other);
+    let l = 0, r = 0;
+    const n = Math.min(a.length, b.length);
+    while (l < n && a[l] === b[l]) l++;
+    while (r < n - l && a[a.length - r - 1] === b[b.length - r - 1]) r++;
+    const changed = a.slice(l, a.length - r).join("");
+    return h("div", {}, a.slice(0, l).join(""), changed ? h(tag, {}, changed) : null,
+      a.slice(a.length - r).join(""), text ? null : "Без текста");
   }
 
   async function openHistory(m) {
+    const chat=state.cur;
+    openSheet("История правок",h("p",{class:"filter-note"},"Загружаем версии…"));
+    const ticket=sheetTicket;
     try {
-      const data = await api("/api/history", { id: m.id });
-      const items = data.items, total = items.length;
-      openSheet(h("h3", {}, "История правок"),
-        ...items.map((t, i) => h("div", { class: "ver" },
-          h("small", {}, i === 0 ? "Оригинал" : i === total - 1 ? "Сейчас" : `Правка ${i}`),
-          h("div", {}, t || "—"))));
-    } catch (e) { toast("Не удалось загрузить историю"); }
+      const {items,dates=[]}=await api("/api/history",{id:m.id});
+      if (ticket!==sheetTicket || state.cur!==chat) return;
+      const n=items.length;
+      const versions=items.map((text,i)=>{
+        const title=i===n-1 ? (m.deleted?"До удаления":"Последняя версия") : i ? "Правка "+i : "Оригинал";
+        const copy=h("button",{"aria-label":"Копировать · "+title,onclick:async()=>toast(await copyText(text)?"Скопировано":"Не удалось скопировать")},icon("copy"));
+        return h("div",{class:"ver"+(i===n-1?" current":"")},
+          h("header",{},h("b",{},title),h("small",{},eventTime(dates[i])),text?copy:null),
+          n===1 ? h("div",{},text||"Без текста") : versionText(text,items[i?i-1:1],i?"ins":"del"));
+      });
+      openSheet("История правок",...versions.reverse());
+    } catch {
+      if (ticket===sheetTicket) openSheet("История правок",act("history","Повторить загрузку",()=>openHistory(m)));
+    }
   }
-  function openLightbox(src) {
-    sheetFocus = document.activeElement;
-    $("#lightbox").inert = false;
-    $("#lightbox").replaceChildren(h("button", { class: "lightbox-close", onclick: closeSheet, "aria-label": "Закрыть фото" }, "Закрыть"), h("img", { src, alt: "Сохранённое фото" }));
-    $("#lightbox").classList.add("on");
-    $("#lightbox button").focus();
+
+  function openLightbox(m) {
+    const photos=state.msgs.filter(x=>x.type==="photo" && x.url);
+    let pos=photos.findIndex(x=>x.id===m.id);
+    if (pos<0) return;
+    sheetFocus=document.activeElement;
+    const box=$("#lightbox");
+    const count=h("b",{"aria-live":"polite"});
+    const stage=h("div",{class:"photo-stage"});
+    const caption=h("div",{class:"photo-caption"});
+    const prev=h("button",{"aria-label":"Предыдущее фото",onclick:()=>step(-1)},"‹");
+    const next=h("button",{"aria-label":"Следующее фото",onclick:()=>step(1)},"›");
+    function step(delta) {
+      if (!photos[pos+delta]) return;
+      pos+=delta;
+      const photo=photos[pos];
+      const img=h("img",{src:photo.url,alt:photo.text||"Фото из архива"});
+      img.onerror=()=>img.replaceWith(h("p",{},"Фото недоступно"));
+      stage.replaceChildren(img);
+      count.textContent=(pos+1)+" из "+photos.length;
+      caption.replaceChildren(h("small",{},photo.deleted?"Удалено · ":"",eventTime(photo.date)),photo.text||"");
+      prev.disabled=pos===0;
+      next.disabled=pos===photos.length-1;
+    }
+    let touch;
+    stage.ontouchstart=e=>{ touch=e.touches.length===1 ? e.touches[0] : null; };
+    stage.ontouchend=e=>{
+      if (!touch || e.touches.length || window.visualViewport?.scale>1) return;
+      const dx=e.changedTouches[0].clientX-touch.clientX, dy=e.changedTouches[0].clientY-touch.clientY;
+      if (Math.abs(dx)>Math.max(45,Math.abs(dy)*1.5)) step(dx<0?1:-1);
+    };
+    box.onkeydown=e=>{
+      if (e.key==="ArrowLeft") step(-1);
+      if (e.key==="ArrowRight") step(1);
+    };
+    const close=h("button",{onclick:closeSheet,"aria-label":"Закрыть фото"},"×");
+    const actions=h("button",{"aria-label":"Действия с фото",onclick:()=>{
+      closeSheet();
+      openActions(photos[pos]);
+    }},"•••");
+    box.inert=false;
+    box.replaceChildren(h("header",{},actions,count,close),stage,h("footer",{},prev,caption,next));
+    box.classList.add("on");
+    step(0);
+    close.focus();
   }
 
   // ───── автообновление ─────
@@ -853,13 +1563,16 @@
     state.polling = true;
     try {
       if (state.cur) {
-        if (state.detached) return;
+        if (state.detached || !state.stamp || $("#sheet.on") || $("#lightbox.on")) return;
+        if ([...thread.querySelectorAll("video,audio")].some(el=>!el.autoplay && !el.paused)) return;
         const cur = state.cur;
-        const data = await api("/api/messages", { chat_id: cur.id, limit: 50, stamp: state.stamp });
+        const data = await api("/api/messages", { chat_id: cur.id, mode: state.messageFilter, limit: 50, stamp: state.stamp });
         if (data.same || state.cur !== cur) return;  // ничего не менялось: не качаем и не перерисовываем
         state.stamp = data.stamp;
         merge(data.messages);
         renderThread();
+      } else if (state.tab === "events") {
+        await readEvents("poll");
       } else if (state.tab === "chats" && state.chatsLoaded) {
         const data = await api("/api/chats", { stamp: state.chatsStamp });
         if (data.same) return;
@@ -876,9 +1589,9 @@
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { if ($("#advent.on")) closeAdvent(); else goBack(); }
     if (e.key !== "Tab") return;
-    const modal = $("#advent.on") || $("#lightbox.on") || $("#sheet.on");
+    const modal = !friendsView.hidden ? friendsView : !premiumScreen.hidden ? premiumScreen : $("#advent.on") || $("#lightbox.on") || $("#sheet.on");
     if (!modal) return;
-    const controls = [...modal.querySelectorAll("button, a, input, [tabindex='0']")].filter((el) => !el.disabled);
+    const controls = [...modal.querySelectorAll("button, a, input, [tabindex='0']")].filter((el) => !el.disabled && el.getClientRects().length);
     const first = controls[0], last = controls[controls.length - 1];
     if (!first) return;
     if (e.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
@@ -890,124 +1603,146 @@
   setChatVisible(false);
   skeleton($("#list"), 5);
 
-  // ---------- Адвент-календарь ----------
-  const advent = { data: null, busy: false };
-  const MONTH_NOUN = "декабря";
-  const daysWord = (n) => (n % 10 === 1 && n % 100 !== 11 ? "день" : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? "дня" : "дней");
-
-  async function loadAdvent() {
-    try { advent.data = await api("/api/advent"); } catch (e) { advent.data = null; }
-    paintAdventFab();
-  }
+  // Календарь использует дату и награды сервера.
+  const advent = { data: null, busy: false, ticket: 0, visible: false };
+  const daysWord = n => n % 10 === 1 && n % 100 !== 11 ? "день" :
+    [2,3,4].includes(n % 10) && ![12,13,14].includes(n % 100) ? "дня" : "дней";
+  const rewardText = n => "+" + n + " " + daysWord(n) + " Premium";
+  const available = d => d?.enabled && d.today && d.doors?.length;
   function paintAdventFab() {
-    const fab = $("#advent-fab"), d = advent.data;
-    if (!d || !d.enabled || !d.today) { fab.hidden = true; return; }
-    const ready = d.doors.some((x) => x.state === "today");
-    fab.hidden = false;
-    fab.classList.toggle("ready", ready);
-    $("#advent-hint").textContent = ready ? "Открыть" : "Завтра новый";
+    const d = advent.data, active = !!available(d);
+    $("#winter-dock").hidden = $("#advent-fab").hidden = !active;
+    $("#app").classList.toggle("winter", active);
+    const ready = active && d.doors.some(x => x.state === "today");
+    seasonalSlide(active, ready);
+    if (!active) return;
+    $("#winter-date").textContent = d.today + " декабря";
+    $("#winter-count").textContent = "Открыто " + d.opened + " из " + d.doors.length;
+    $("#winter-bubble").classList.toggle("ready", ready);
+    $("#winter-hint").textContent = $("#advent-hint").textContent =
+      ready ? "Открыть подарок" : "Подарок получен";
   }
-  function doorEl(d, justOpened) {
-    const label = d.state === "opened" ? `${d.day} декабря, открыто, +${d.reward}` : `${d.day} декабря`;
-    const el = h("button", { class: "door " + d.state + (justOpened === d.day ? " pop" : ""), type: "button", "aria-label": label },
-      h("span", { class: "n" }, String(d.day)),
-      h("span", { class: "r" }, d.state === "opened" ? "+" + d.reward : d.state === "today" ? "🎁" : d.reward > 1 ? "✦" : ""));
-    el.onclick = () => {
-      if (d.state === "today") return openToday();
-      buzz("light");
-      toast(d.state === "opened" ? "Подарок уже забран" : d.state === "missed" ? "Этот день пропущен" : `Эта дверца откроется ${d.day} ${MONTH_NOUN}`);
-    };
-    return el;
+  async function loadAdvent() {
+    if (advent.busy) return;
+    const ticket = ++advent.ticket;
+    try {
+      const d = await api("/api/advent");
+      if (ticket !== advent.ticket) return;
+      const prev = advent.data;
+      advent.data = d;
+      paintAdventFab();
+      if (advent.visible && !available(d)) closeAdvent();
+      else if (advent.visible && (prev?.today !== d.today || prev?.opened !== d.opened)) renderAdvent();
+    } catch { /* Сохраняем последнюю известную дату до следующего обновления. */ }
   }
-  function renderAdvent(justOpened) {
+  function sticker(index) {
+    return h("span", { class:"winter-art", "aria-hidden":"true",
+      style:"background-position:" + (index % 4 * 100 / 3) + "% " + (Math.floor(index / 4) * 100 / 3) + "%" });
+  }
+  const artOrder = [8,3,1,6,13,5,4,0,9,10,7,12,11,2,15,3,6,1,13,4,8,7,12,14,2,5,9,10,11,0,15];
+  function doorEl(d) {
+    const opened = d.state === "opened", today = d.day === advent.data.today;
+    const label = {opened:"получено " + rewardText(d.reward),missed:"пропущено",locked:"ещё закрыто",today:"открыть подарок"};
+    return h("button", {
+      class:"door " + d.state + ([7,14,21,24,31].includes(d.day) ? " wide" : ""),
+      "data-day":d.day, "aria-current":today ? "date" : null,
+      "aria-label":d.day + " декабря, " + label[d.state],
+      onclick:() => {
+        if (d.state === "today") return openToday();
+        toast(opened ? "Получено " + rewardText(d.reward) :
+          d.state === "missed" ? "Этот день пропущен" : "Откроется " + d.day + " декабря");
+      }
+    }, h("b", {}, d.day), sticker(artOrder[d.day - 1]),
+    opened ? h("span", {class:"earned"}, "✓ +" + d.reward) :
+      d.state === "today" ? h("small", {}, "Сегодня") :
+      d.reward > 1 ? h("small", {}, "+" + d.reward + " дн.") : null);
+  }
+  function renderAdvent(prize) {
     const d = advent.data, box = $("#advent");
-    if (!d) return;
-    const ready = d.doors.some((x) => x.state === "today");
+    if (!available(d)) return;
+    const ready = d.doors.some(x => x.state === "today");
+    const close = h("button", {class:"winter-close", "aria-label":"Закрыть календарь", onclick:closeAdvent}, "×");
+    const grid = h("div", {class:"doors"}, d.doors.map(doorEl));
+    const area = h("div", {class:"winter-scroll"}, grid);
+    const action = ready ? h("button", {class:"claim", onclick:openToday}, "Открыть подарок") :
+      h("p", {class:"claimed"}, d.today === 31 ? "Декабрь завершён. С Новым годом!" : "Подарок получен. Следующий — завтра.");
     box.replaceChildren(
-      h("button", { class: "sheet-close", onclick: closeAdvent, "aria-label": "Закрыть" }, "Закрыть"),
-      h("div", { class: "adv-head" },
-        h("h3", {}, "Адвент-календарь"),
-        h("p", {}, `Открыто ${d.opened} из ${d.doors.filter((x) => x.day <= 31).length} · получено ${d.total_days} ${daysWord(d.total_days)} Premium`)),
-      h("div", { class: "adv-lights", "aria-hidden": "true" }, ...["#ff6b8b", "#ffd166", "#7ad7f0", "#7be0a7", "#b69cff", "#ff6b8b", "#ffd166", "#7ad7f0", "#7be0a7", "#b69cff"].map((c, i) => {
-        const el = h("i", {}); el.style.cssText = `--c:${c};--d:${(i % 5) * .3}s`; return el; })),
-      h("div", { class: "doors" }, ...d.doors.map((x) => doorEl(x, justOpened))),
-      ready ? h("button", { class: "cta adv-cta", onclick: openToday }, "Открыть сегодняшний подарок")
-            : h("p", { class: "adv-note" }, "Сегодняшний подарок уже забран. Новая дверца — завтра."));
+      h("div", {class:"winter-header"}, h("h2", {}, "Новогодний адвент"), close),
+      h("div", {class:"winter-banner"}, h("div", {}, h("b", {}, d.today + " декабря"),
+        h("p", {}, "Открыто " + d.opened + " из " + d.doors.length),
+        h("strong", {}, rewardText(d.total_days))), sticker(2)),
+      area, h("div", {class:"winter-footer"}, action));
+    close.focus({preventScroll:true});
+    requestAnimationFrame(() => {
+      if (!area.isConnected) return;
+      const day = grid.querySelector('[aria-current="date"]');
+      if (day) area.scrollTop = day.offsetTop - (area.clientHeight - day.offsetHeight) / 2;
+    });
+    if (prize) {
+      const done = h("button", {class:"claim", onclick:() => renderAdvent()}, "К календарю");
+      box.replaceChildren(h("div", {class:"winter-prize"}, foxReward(true),
+        h("p", {}, "Подарок за " + d.today + " декабря"),
+        h("h2", {role:"status"}, rewardText(prize)), done));
+      done.focus();
+    }
   }
   function openAdvent() {
-    if (!advent.data) return;
+    if (!available(advent.data)) return;
+    advent.visible = true;
     advent.focus = document.activeElement;
-    renderAdvent();
     $("#advent").inert = false;
-    $("#advent").classList.add("on"); $("#advent-bg").classList.add("on");
-    buzz("light");
-    const b = $("#advent button.cta, #advent .door.today") || $("#advent button");
-    if (b) b.focus();
+    $("#advent").classList.add("on");
+    $("#advent-bg").classList.add("on");
+    $("#tabbar").inert = true;
+    $("#v-" + state.tab).inert = true;
+    if (tg) tg.BackButton.show();
+    renderAdvent();
+    buzz();
+    loadAdvent();
   }
   function closeAdvent() {
-    $("#advent").classList.remove("on"); $("#advent-bg").classList.remove("on");
+    advent.visible = false;
+    $("#advent").classList.remove("on");
+    $("#advent-bg").classList.remove("on");
     $("#advent").inert = true;
-    if (advent.focus && advent.focus.isConnected) advent.focus.focus();
-    if (advent.premiumChanged) { advent.premiumChanged = false; if (state.tab === "profile") setTab("profile", true); }
-  }
-  function confetti(target) {
-    if (reduceMotion.matches) return;
-    const box = target || $("#advent"), colors = ["#ffd166", "#ff6b8b", "#7ad7f0", "#b69cff", "#fff"];
-    const wrap = h("div", { class: "confetti", "aria-hidden": "true" });
-    for (let i = 0; i < 36; i++) {
-      const p = h("i", {});
-      p.style.cssText = `left:${50 + (Math.random() - .5) * 20}%;background:${colors[i % colors.length]};--dx:${(Math.random() - .5) * 320}px;--dy:${-120 - Math.random() * 200}px;--r:${Math.random() * 720}deg;animation-delay:${Math.random() * .12}s`;
-      wrap.append(p);
-    }
-    box.append(wrap);
-    setTimeout(() => wrap.remove(), 1600);
-  }
-
-  function showReveal(r) {
-    const box = h("div", { id: "adv-reveal", role: "status" });
-    const NS = "http://www.w3.org/2000/svg";
-    const gift = h("div", { class: "gift", "aria-hidden": "true" });
-    gift.innerHTML = '<svg viewBox="0 0 150 150" width="150" height="150"><defs><linearGradient id="gb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6b8b"/><stop offset="1" stop-color="#c2274e"/></linearGradient></defs>'
-      + '<rect x="22" y="62" width="106" height="76" rx="10" fill="url(#gb)"/><rect x="67" y="62" width="16" height="76" fill="#ffd166"/>'
-      + '<g class="lid"><rect x="14" y="42" width="122" height="26" rx="9" fill="#ff8aa4"/><rect x="67" y="42" width="16" height="26" fill="#ffe08a"/>'
-      + '<path d="M75 42C58 14 28 22 42 40 50 48 68 44 75 42zM75 42C92 14 122 22 108 40 100 48 82 44 75 42z" fill="#ffd166" stroke="#d9941a" stroke-width="2"/></g></svg>';
-    const prize = h("div", { class: "prize" }, h("b", {}, "+" + r.reward), h("span", {}, `${daysWord(r.reward)} Premium`), h("small", {}, `Подарок за ${r.today} декабря`));
-    const close = () => { box.classList.add("out"); setTimeout(() => box.remove(), 300); };
-    const go = h("button", { class: "cta go", type: "button", onclick: close }, "Забрать");
-    box.append(h("div", { class: "rays" }), h("div", { class: "flash" }), gift, prize, go);
-    if (!reduceMotion.matches) for (let i = 0; i < 14; i++) {
-      const s = h("i", { class: "spark" }), a = (i / 14) * Math.PI * 2, d = 110 + Math.random() * 90;
-      s.style.cssText = `--dx:${Math.cos(a) * d}px;--dy:${Math.sin(a) * d}px;animation-delay:${1.05 + Math.random() * .1}s`;
-      box.append(s);
-    }
-    $("#app").append(box);
-    setTimeout(() => { buzz("heavy"); notify("success"); if (!reduceMotion.matches) confetti(box); }, reduceMotion.matches ? 0 : 1050);
-    go.focus();
-    return close;
+    $("#tabbar").inert = false;
+    $("#v-" + state.tab).inert = false;
+    if (tg) tg.BackButton.hide();
+    if (advent.focus?.isConnected) advent.focus.focus({preventScroll:true});
   }
   async function openToday() {
-    if (advent.busy) return;
+    if (advent.busy || !advent.data?.doors.some(x => x.state === "today")) return;
     advent.busy = true;
+    ++advent.ticket;
+    const btn = $("#advent .claim");
+    if (btn) { btn.disabled = true; btn.textContent = "Открываем…"; }
     try {
       const r = await post("/api/advent/open");
       advent.data = r;
-      advent.premiumChanged = true;
-      renderAdvent(r.today);
-      showReveal(r);
       paintAdventFab();
-      try { state.me = await api("/api/me"); } catch (e) {}
+      if (advent.visible) renderAdvent(r.reward);
+      else toast(rewardText(r.reward));
+      notify("success");
+      try {
+        state.me = await api("/api/me");
+        if (!state.cur) SHOW[state.tab]();
+      } catch { toast("Для обновления Premium откройте приложение заново"); }
     } catch (e) {
-      const code = e.data && e.data.error;
-      toast(code === "already" ? "Сегодня уже открыто" : code === "unavailable" ? "Сначала запустите бота" : "Не получилось открыть, попробуйте позже");
-      loadAdvent().then(() => { if ($("#advent").classList.contains("on")) renderAdvent(); });
-    } finally { advent.busy = false; }
+      const code = e.data?.error;
+      toast(code === "already" ? "Сегодня уже открыто" : code === "closed" ? "Адвент завершён" :
+        code === "unavailable" ? "Сначала запустите бота" : "Не удалось открыть. Попробуйте ещё раз.");
+      advent.busy = false;
+      if (advent.visible) renderAdvent();
+      await loadAdvent();
+      return;
+    }
+    advent.busy = false;
   }
   $("#advent-fab").addEventListener("click", openAdvent);
+  $("#winter-bubble").addEventListener("click", openAdvent);
   $("#advent-bg").addEventListener("click", closeAdvent);
-  let adventDay = 0;
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && advent.data && advent.data.today && new Date().getDate() !== adventDay) { adventDay = new Date().getDate(); loadAdvent(); }
-  });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && state.me) loadAdvent(); });
+  setInterval(() => { if (!document.hidden && state.me) loadAdvent(); }, 180000);
 
   (async function init() {
     try {
@@ -1016,7 +1751,7 @@
       $("#connection").textContent = state.me.connected ? "Подключён" : "Не подключён";
       $("#connection").classList.toggle("ok", state.me.connected);
       setTab("chats", true);
-      adventDay = new Date().getDate(); loadAdvent();
+      loadAdvent();
       state.timer = setInterval(tick, 8000);
     } catch (e) {
       $("#tabbar").style.display = "none";

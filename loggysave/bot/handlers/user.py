@@ -6,8 +6,9 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from .. import keyboards as k
-from .. import texts
-from ..config import BANNER, GUIDE, PAY_BANNER, REF_BONUS_DAYS, TRIAL_DAYS
+from .. import texts, onboarding
+from ..analytics import source_tag
+from ..config import BANNER, FRIENDS_BANNER, PROFILE_BANNER, GUIDE, PAY_BANNER, REF_BONUS_DAYS, TRIAL_DAYS
 from ..db import Session, User, touch_user
 from ..emoji import te
 from ..media import send_photo, show
@@ -40,21 +41,38 @@ def _parse_ref(args: str | None) -> int | None:
 @router.message(CommandStart())
 async def start(m: Message, state: FSMContext, command: CommandObject | None = None):
     await state.clear()
+    args = (command.args or "") if command else ""
+    source = source_tag(args[4:]) if args.startswith("src_") else None
     ref = _parse_ref(command.args) if command else None  # ссылка-приглашение t.me/<бот>?start=ref_<id>
     async with Session() as s:
-        u = await touch_user(s, m.from_user, ref=ref)
+        u = await touch_user(s, m.from_user, ref=ref, source=source)
         await s.commit()
-    if u.connected:
-        # бот уже подключён: сразу панель управления
-        await send_photo(m.bot, m.chat.id, BANNER, texts.MAIN, k.main_kb(u))
-    else:
-        await m.answer(texts.START, reply_markup=k.start_kb())
+    if args.startswith("gift_"):
+        from .gifts import offer
+        return await offer(m,args[5:])
+    await send_photo(m.bot, m.chat.id, BANNER, *landing(u))
 
 
-@router.callback_query(F.data == "start:back")
-async def back_start(c: CallbackQuery):
-    await c.message.delete()
-    await c.message.answer(texts.START, reply_markup=k.start_kb())
+def landing(u):
+    return (texts.home(u), k.main_kb(u)) if u.connected else onboarding.welcome(u)
+
+
+@router.callback_query(F.data.in_({"start:back", "menu:main", "start:check"}))
+async def menu_main(c: CallbackQuery):
+    async with Session() as s:
+        u = await touch_user(s, c.from_user)
+        await s.commit()
+    if c.data == "start:check":
+        await c.answer("Проверяю подключение…")
+        await show(c, *await onboarding.check(c.bot, u))
+        return
+    await show(c, BANNER, *landing(u))
+    await c.answer()
+
+
+@router.callback_query(F.data == "start:example")
+async def example(c: CallbackQuery):
+    await show(c, *onboarding.example())
     await c.answer()
 
 
@@ -76,15 +94,20 @@ async def premium(c: CallbackQuery):
     await c.answer()
 
 
-@router.callback_query(F.data == "trial:start")
+@router.callback_query(F.data.in_({"trial:start", "start:trial"}))
 async def trial(c: CallbackQuery):
     async with Session() as s:
-        await touch_user(s, c.from_user)
+        current = await touch_user(s, c.from_user)
+        if c.data == "start:trial" and not current.connected:
+            return await c.answer("Сначала подключите чаты в Telegram.", show_alert=True)
         u = await start_trial(s, c.from_user.id)
         await s.commit()
     if u is None:
         return await c.answer("Пробный период уже использован или недоступен", show_alert=True)
-    await show(c, BANNER, f"{te('GIFT', '🎉')} <b>Пробный период на {TRIAL_DAYS} дн. включён</b>\n{u.premium_label}\n\n{texts.MAIN}", k.main_kb(u))
+    if u.connected:
+        await show(c, *onboarding.activated(u))
+    else:
+        await show(c, BANNER, *landing(u))
     await c.answer("Premium включён")
 
 
@@ -97,17 +120,20 @@ async def ref_screen(uid: int):
     bonus = (f"Когда приглашённый впервые оплатит Premium, вы получите <b>+{REF_BONUS_DAYS} дн.</b> Premium."
              if REF_BONUS_DAYS > 0 else "Поделитесь ботом с друзьями.")
     text = (f"{te('GIFT', '🎁')} <b>Пригласить друзей</b>\n\n{bonus}\n\nВаша ссылка:\n<code>{link}</code>\n\n"
-            f"Перешли по ссылке: <b>{st['invited']}</b>\nОплатили Premium: <b>{st['paid']}</b>"
-            + (f"\nНачислено: <b>{st['bonus_days']} дн.</b>" if REF_BONUS_DAYS > 0 else ""))
-    share = "https://t.me/share/url?url=" + quote(link) + "&text=" + quote("Бот, который сохраняет удалённые и изменённые сообщения")
-    return text, k.kb([[k.btn("Поделиться ссылкой", url=share, style="success", icon="PROMO")],
+            f"Запустили бота по ссылке: <b>{st['invited']}</b>\nПолучено бонусов: <b>{st['paid']}</b>"
+            + (f"\nНачислено: <b>{st['bonus_days']} дн.</b>" if REF_BONUS_DAYS > 0 or st["bonus_days"] else ""))
+    if st["legacy"]:
+        text += f"\nРанние бонусы без данных о сроке: {st['legacy']}. В сумму дней они не входят."
+    share = "https://t.me/share/url?url=" + quote(link) + "&text=" + quote("FoxySave — личный архив переписок в Telegram")
+    return text, k.kb([[k.btn("Подарки Premium",cb="menu:gifts",icon="GIFT")],
+                       [k.btn("Поделиться ссылкой", url=share, style="success", icon="PROMO")],
                        [k.btn("Назад", cb="menu:main", style="danger", icon="BACK")]])
 
 
 @router.callback_query(F.data == "menu:ref")
 async def menu_ref(c: CallbackQuery):
     text, kb = await ref_screen(c.from_user.id)
-    await show(c, BANNER, text, kb)
+    await show(c, FRIENDS_BANNER, text, kb)
     await c.answer()
 
 
@@ -117,16 +143,7 @@ async def cmd_ref(m: Message):
         await touch_user(s, m.from_user)
         await s.commit()
     text, kb = await ref_screen(m.from_user.id)
-    await m.answer(text, reply_markup=kb)
-
-
-@router.callback_query(F.data == "menu:main")
-async def menu_main(c: CallbackQuery):
-    async with Session() as s:
-        u = await touch_user(s, c.from_user)
-        await s.commit()
-    await show(c, BANNER, texts.MAIN, k.main_kb(u))
-    await c.answer()
+    await send_photo(m.bot, m.chat.id, FRIENDS_BANNER, text, kb)
 
 
 @router.callback_query(F.data == "menu:profile")
@@ -134,13 +151,13 @@ async def menu_profile(c: CallbackQuery):
     async with Session() as s:
         u = await touch_user(s, c.from_user)
         await s.commit()
-    await show(c, BANNER, texts.profile(u), k.back_menu_kb())
+    await show(c, PROFILE_BANNER, texts.profile(u), k.profile_kb(u))
     await c.answer()
 
 
 @router.callback_query(F.data == "menu:lang")
 async def menu_lang(c: CallbackQuery):
-    await c.answer("Сейчас доступен только русский 🇷🇺", show_alert=True)
+    await c.answer("Сейчас доступен только русский язык", show_alert=True)
 
 
 @router.callback_query(F.data.in_({"toggle:deleted", "toggle:edited"}))
@@ -150,7 +167,7 @@ async def toggle(c: CallbackQuery):
         u = await touch_user(s, c.from_user)
         setattr(u, attr, not getattr(u, attr))
         await s.commit()
-    await show(c, BANNER, texts.MAIN, k.main_kb(u))
+    await show(c, PROFILE_BANNER, texts.profile(u), k.profile_kb(u))
     await c.answer("Включено" if getattr(u, attr) else "Выключено")
 
 

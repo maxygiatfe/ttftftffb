@@ -45,10 +45,10 @@ MESSAGES = [
 ]
 ME = {"id": 42, "name": "Александр", "username": "alex_example", "premium": True,
       "connected": True, "forever": False, "until": (NOW + timedelta(days=25)).isoformat(),
-      "bot": "LoggySavebot", "trial": {"available": False, "days": 3}, "ai_enabled": True,
+      "bot": "foxysaveapp", "trial": {"available": False, "days": 3}, "ai_enabled": True,
       "settings": {"notify_deleted": True, "notify_edited": True, "autoreply_on": False, "autoreply_text": True, "ai_on": False},
       "stats": {"saved": 2847, "deleted": 124, "edits": 38, "bookmarks": 12},
-      "referral": {"link": "https://t.me/LoggySavebot?start=ref_42", "bonus_per_invite": 7, "invited": 3, "paid": 1, "bonus_days": 7},
+      "referral": {"link": "https://t.me/foxysaveapp?start=ref_42", "bonus_per_invite": 7, "invited": 3, "paid": 1, "bonus_days": 7},
       "retention_days": 90, "links": {}}
 
 
@@ -59,12 +59,41 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if path == "/api/me":
                 data = ME
+            elif path == "/api/referrals":
+                data = {**ME["referral"], "items": [{"date": date(1400), "days": 7}],
+                        "legacy": 0, "next": None}
+            elif path == "/api/activity":
+                data = {"tz": "UTC", "days": [
+                    {"date": (NOW - timedelta(days=i)).date().isoformat(),
+                     "incoming": 20 + i * 7 % 46, "outgoing": 10 + i * 11 % 35}
+                    for i in range(29, -1, -1)
+                ]}
+            elif path == "/api/plans":
+                data = {"discount": 0, "plans": [
+                    {"code": code, "title": title, "days": days, "base": price, "stars": price}
+                    for code, title, days, price in [
+                        ("week", "Неделя", 7, 50), ("month", "Месяц", 30, 200),
+                        ("year", "Год", 365, 450), ("forever", "Навсегда", None, 1000)
+                    ]
+                ]}
             elif path == "/api/chats":
                 data = {"same": True, "stamp": "preview"} if query.get("stamp") == ["preview"] else {
                     "chats": CHATS, "stamp": "preview",
                 }
+            elif path == "/api/events":
+                mode = query.get("mode", ["all"])[0]
+                items = [{**m, "key": str(m["id"]), "kind": "deleted" if m["deleted"] else "edited",
+                          "previous": "Я знаю хорошую кофейню" if m["edited"] else "",
+                          "chat_id": 1, "chat_name": CHATS[0]["name"]}
+                         for m in reversed(MESSAGES) if m["edited"] or m["deleted"]]
+                data = {"same": True} if query.get("stamp") == ["preview"] else {
+                    "items": [m for m in items if mode in ("all", m["kind"])],
+                    "stamp": "preview", "next": None,
+                }
             elif path == "/api/messages":
-                data = {"messages": MESSAGES, "more": False, "stamp": "preview"}
+                mode = query.get("mode", ["all"])[0]
+                data = {"messages": [m for m in MESSAGES if mode == "all" or m.get(mode)],
+                        "more": False, "stamp": "preview"}
             elif path == "/api/important":
                 data = {"items": [{**MESSAGES[2], "chat_id": 1, "chat_name": "Анна Волкова"}]}
             elif path == "/api/history":

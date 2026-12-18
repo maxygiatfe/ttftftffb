@@ -1,0 +1,55 @@
+/* Отдельная строка под областью прокрутки. */
+#winter-dock{flex:none;display:flex;align-items:center;justify-content:space-between;padding:7px var(--pad) 8px;gap:6px;border-top:1px solid #becdff22;background:linear-gradient(115deg,#222d51,#161d35);font-size:14px}
+#winter-dock small{display:block;color:#bbc7e6;font-size:12px}
+.winter-art{display:block;flex:none;aspect-ratio:1;background:url('/static/img/winter.webp') 0 0/400% 400% no-repeat;pointer-events:none}
+#winter-bubble{position:relative;display:flex;align-items:center;text-align:left;gap:8px;min-height:48px;padding:3px 17px 3px 7px;border-radius:32px;background:linear-gradient(135deg,#455eae,#303367);border:1px solid #aebeffae;box-shadow:inset 0 2px #ffffff18,0 4px 10px #080f2880;font-weight:850;font-size:16px;line-height:1.16}
+#winter-bubble .winter-art{width:42px}
+#winter-bubble small{color:#ffdc84;font-weight:650;margin-top:3px}
+#winter-bubble.ready{animation:bob 3.8s ease-in-out infinite}
+#winter-bubble.ready::after{content:"";position:absolute;right:4px;top:1px;width:9px;height:9px;border-radius:50%;background:#ff6579;border:2px solid #fff}
+@keyframes bob{50%{transform:translateY(-3px)}}
+.winter #cover::after,.winter-banner::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle,#fff 1px,transparent 1.8px) 0 0/89px 81px,radial-gradient(circle,#fff 1.5px,transparent 2.4px) 0 0/151px 137px;opacity:.62;animation:drift 13s linear infinite}
+@keyframes drift{to{background-position:89px 162px,0 137px}}
+.winter #cover::before{content:"";position:absolute;inset:auto 0 0;height:12px;background:radial-gradient(ellipse at 30% 100%,#e0f6ff 0 48%,transparent 51%) 0 0/49% 100%,radial-gradient(ellipse at 82% 120%,#f2fcff 0 55%,transparent 58%) 0 0/67% 100%;pointer-events:none}
+.winter #tabbar::before{content:"";position:absolute;top:-3px;left:8%;width:30%;height:6px;background:#eefaff;border-radius:80% 45% 60% 40%;box-shadow:0 2px #a4cdef;pointer-events:none}
+#advent-bg{position:absolute;inset:0;background:#030818bc;z-index:51;display:none}
+#advent-bg.on{display:block}
+#advent{position:absolute;z-index:52;inset:calc(var(--top) + 10px) 0 0;border-radius:26px 26px 0 0;display:none;flex-direction:column;background:linear-gradient(#303970,#191f40);border-top:1px solid #bacaff88;overflow:hidden;padding:0 13px max(12px,var(--bottom))}
+#advent.on{display:flex;animation:unfold .25s ease-out}
+@keyframes unfold{from{transform:translateY(35px);opacity:0}}
+.winter-header{display:flex;justify-content:space-between;align-items:center;gap:6px;min-height:55px;flex:none;padding-left:4px}
+.winter-header h2{font-size:clamp(19px,5.6vw,26px);font-weight:850;letter-spacing:-.7px}
+.winter-close{font-size:28px;width:42px;height:42px;line-height:1;border-radius:50%;background:#0b12375c}
+.winter-banner{display:flex;align-items:center;position:relative;overflow:hidden;flex:none;justify-content:space-between;padding:6px 6% 6px 5%;border-radius:20px;background:radial-gradient(ellipse at 86% 60%,#ff8655,transparent 50%),linear-gradient(115deg,#a60d40,#e83850);border:1px solid #ffb6a980;box-shadow:inset 0 0 0 4px #a11b322b}
+.winter-banner .winter-art{width:32%;max-width:118px;transform:rotate(6deg)}
+.winter-banner b{font-size:clamp(22px,6.6vw,32px);font-weight:900;letter-spacing:-.7px}
+.winter-banner p{font-size:14px;font-weight:600;margin:2px 0}
+.winter-banner strong{color:#ffe59d;font-size:15px}
+.winter-scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none;margin:8px 0}
+.doors{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;padding:6px 3px;container-type:inline-size}
+.door{--tile:#3874ba;position:relative;border-radius:15px;aspect-ratio:1;width:100%;isolation:isolate;overflow:hidden;text-align:left;background:radial-gradient(circle at 75% 70%,#fff4,transparent 64%),linear-gradient(150deg,#ffffff22,#0001),var(--tile);border:1px solid #ffffff44;box-shadow:inset 0 -3px 2px #0002,0 2px 4px #0e113c55}
+.door:nth-child(6n+1){--tile:#a23a62}.door:nth-child(6n+2){--tile:#ad5b22}.door:nth-child(6n+3){--tile:#5257bb}.door:nth-child(6n+4){--tile:#167d75}.door:nth-child(6n+5){--tile:#8547a2}
+.door.wide{grid-column:span 2;aspect-ratio:auto}
+.door b{position:absolute;top:4%;left:8%;font-size:18px;font-size:5.6cqw;font-weight:900;line-height:1.16;text-shadow:0 2px 3px #10162f70;z-index:2}
+.door.wide b{font-size:9cqw;top:20%}
+.door .winter-art{position:absolute;height:71%;bottom:4%;right:5%;filter:drop-shadow(0 2px 2px #1912295c)}
+.door.wide .winter-art{height:94%;right:7%}
+.door small,.earned{position:absolute;bottom:0;right:0;font-size:clamp(10px,3vw,13px);line-height:1.45;font-weight:800;border-radius:9px 0 0;padding:1px 5px;background:#ffdd85;color:#531f30}
+.door.missed{opacity:.63;filter:saturate(.6)}
+.door.today{--tile:#d72949;outline:3px solid #ffde72;outline-offset:0}
+.door.today .winter-art{animation:bob 2.2s ease-in-out infinite}
+.door.opened{--tile:#166661}
+.door.opened .winter-art{opacity:.34}
+.earned{color:white;background:#07403edb;font-size:15px}
+.door:active,.claim:active{transform:scale(.96)}
+.winter-footer{flex:none;text-align:center}
+.claim{min-height:48px;border-radius:16px;padding:9px 12px;width:100%;background:linear-gradient(#ffebaa,#ffca62);box-shadow:inset 0 -3px #cf8745;color:#62242d;font-weight:800}
+.claimed{font-size:14px;color:#caddff;padding:9px 0}
+.winter-prize{display:flex;flex-direction:column;justify-content:center;align-items:center;flex:1;text-align:center;background:radial-gradient(circle at center,#9073ff57,transparent 64%)}
+.winter-prize .winter-art{width:min(52%,32vh);animation:surprise .56s ease-out}
+.winter-prize p{margin:22px 0 4px}
+.winter-prize h2{font-size:30px;color:#ffe194}
+.winter-prize .claim{max-width:245px;margin:26px 0 10px}
+@keyframes surprise{0%{transform:scale(.4) rotate(-14deg)}70%{transform:scale(1.09) rotate(5deg)}}
+@media(max-height:540px){.winter-banner{display:none}.winter-header{min-height:44px}#winter-dock{padding-block:3px}#winter-bubble.ready{animation:none}#archive-tools{position:static}}
+@media(prefers-reduced-motion:reduce){#winter-bubble.ready,.winter #cover::after,.winter-banner::before,.door.today .winter-art,.winter-prize .winter-art,#advent.on{animation:none}}

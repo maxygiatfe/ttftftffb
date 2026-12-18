@@ -6,7 +6,7 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from aiogram import Bot
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import case, func, or_, select, update
 
 from . import crypto, keyboards as k, rollypay
 from .config import ADMIN_IDS, BOT_USERNAME, REF_BONUS_DAYS, ROLLYPAY_TEST, TRIAL_DAYS
@@ -75,6 +75,7 @@ async def start_trial(s, uid: int) -> User | None:
     if not can_trial(u) or u.banned:
         return None
     u.trial_used = True
+    u.trial_started_at = now()
     grant_days(u, TRIAL_DAYS)
     return u
 
@@ -86,9 +87,25 @@ def ref_link(uid: int) -> str:
 
 
 async def ref_stats(s, uid: int) -> dict:
-    invited = await s.scalar(select(func.count()).select_from(User).where(User.referred_by == uid)) or 0
-    paid = await s.scalar(select(func.count()).select_from(User).where(User.referred_by == uid, User.ref_rewarded.is_(True))) or 0
-    return {"invited": invited, "paid": paid, "bonus_days": paid * REF_BONUS_DAYS}
+    invited, paid, days, known = (await s.execute(
+        select(func.count(User.id), func.count(case((User.ref_rewarded.is_(True), 1))),
+               func.sum(User.ref_reward_days), func.count(User.ref_reward_days))
+        .where(User.referred_by == uid)
+    )).one()
+    return {"invited": invited, "paid": paid, "bonus_days": days or 0, "legacy": paid - known}
+
+
+async def referral_history(s, uid: int, offset: int = 0, limit: int = 20) -> dict:
+    """Возвращает только дату и дни бонуса, без данных приглашённых."""
+    rows = (await s.execute(
+        select(User.ref_reward_at, User.ref_reward_days)
+        .where(User.referred_by == uid, User.ref_rewarded.is_(True),
+               User.ref_reward_at.is_not(None), User.ref_reward_days.is_not(None))
+        .order_by(User.ref_reward_at.desc(), User.id.desc()).offset(offset).limit(limit + 1)
+    )).all()
+    return {"items": [{"date": date.isoformat() + "Z", "days": days}
+                      for date, days in rows[:limit]],
+            "next": offset + limit if len(rows) > limit else None}
 
 
 async def expire_stale_promo_payments(s, user_id: int, keep_id: int) -> None:
@@ -131,7 +148,7 @@ async def activate(bot: Bot, payment_id: int) -> bool:
         if p is None or p.status != "pending":
             return False
         referred_by = await s.scalar(select(User.referred_by).where(User.id == p.user_id))
-        user_ids = sorted({p.user_id, *([referred_by] if referred_by else [])})
+        user_ids = sorted({p.user_id, p.gift_to or p.user_id, *([referred_by] if referred_by else [])})
         users = {u.id: u for u in (await s.execute(
             select(User).where(User.id.in_(user_ids)).order_by(User.id).with_for_update()
         )).scalars()}
@@ -143,17 +160,21 @@ async def activate(bot: Bot, payment_id: int) -> bool:
             await s.rollback()
             return False
         p = await s.get(Payment, payment_id)
-        u = users.get(p.user_id)
+        u = users.get(p.gift_to or p.user_id)
         if u is None:
-            u = User(id=p.user_id)
+            u = User(id=p.gift_to or p.user_id)
             s.add(u)
         grant_premium(u, p.plan)
+        if p.gift_to:
+            p.gift_end = u.premium_until
         inviter = None
-        if REF_BONUS_DAYS > 0 and u.referred_by and not u.ref_rewarded:
+        if not p.gift_to and REF_BONUS_DAYS > 0 and u.referred_by and not u.ref_rewarded:
             inviter = users.get(u.referred_by)
             if inviter is not None:
                 grant_days(inviter, REF_BONUS_DAYS)
                 u.ref_rewarded = True
+                u.ref_reward_days = REF_BONUS_DAYS
+                u.ref_reward_at = p.paid_at
         if p.promo_code:
             promo_problem = not await consume_promo(s, p)
             up = await s.get(UserPromo, p.user_id)
@@ -172,12 +193,18 @@ async def activate(bot: Bot, payment_id: int) -> bool:
     title = PLANS[p.plan][0]
     try:
         await bot.send_message(
-            p.user_id,
-            f"{te('GIFT', '🎉')} <b>Premium активирован</b>\n\nТариф: {title}\n{u.premium_label}",
+            u.id,
+            (f"{te('GIFT','🎁')} <b>Вам подарили Foxy Premium!</b>" if p.gift_to else
+             f"{te('PREMIUM','⭐')} <b>Premium активирован</b>") + f"\n\nТариф: {title}\n{u.premium_label}",
             reply_markup=k.kb([[k.btn("Открыть панель", cb="menu:main", style="success", icon="PREMIUM")]]),
         )
     except Exception:
         log.exception("не удалось отправить подтверждение оплаты")
+    if p.gift_to:
+        try:
+            await bot.send_message(p.user_id,f"{te('GIFT','🎁')} Подарок активирован · {title}. Платёж #{p.id}.")
+        except Exception:
+            log.exception("не удалось подтвердить подарок")
     amount = (f"{int(p.amount)} {te('STARS', '⭐')}" if p.method == "stars"
               else f"{p.amount:.0f} ₽" if p.currency == "RUB" else f"${p.amount:.2f}")
     for admin_id in ADMIN_IDS:
@@ -237,6 +264,18 @@ def parse_order_id(order_id: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def revoke_purchase(u, p):
+    if not p.gift_to:
+        return revoke_plan(u,p.plan)
+    # Не вычитаем уже использованное время из последующих продлений.
+    t = now()
+    if p.gift_end and u.premium_until and p.gift_end > t:
+        remainder = min(timedelta(days=PLANS[p.plan][1]), p.gift_end-t)
+        u.premium_until -= remainder
+        if u.premium_until <= t:
+            u.premium_until = None
+
+
 async def reverse_payment(bot: Bot, pid: int, why: str) -> None:
     """Возврат или чарджбек оплаченного платежа: снимаем оплаченный срок и сообщаем админам. Безопасно вызывать повторно."""
     async with Session() as s:
@@ -245,9 +284,9 @@ async def reverse_payment(bot: Bot, pid: int, why: str) -> None:
             await s.rollback()
             return
         p = await s.get(Payment, pid)
-        u = await s.scalar(select(User).where(User.id == p.user_id).with_for_update())
+        u = await s.scalar(select(User).where(User.id == (p.gift_to or p.user_id)).with_for_update())
         if u and p.plan in PLANS:
-            revoke_plan(u, p.plan)
+            revoke_purchase(u, p)
         await s.commit()
     try:
         await bot.send_message(p.user_id, "Платёж возвращён, оплаченный им срок Premium снят.")

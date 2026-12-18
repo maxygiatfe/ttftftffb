@@ -463,7 +463,7 @@ async def export_data(m: Message):
         } for r in rows],
     }
     blob = json.dumps(data, ensure_ascii=False, indent=1).encode()
-    await m.answer_document(BufferedInputFile(blob, filename="loggysave_export.json"),
+    await m.answer_document(BufferedInputFile(blob, filename="foxysave_export.json"),
                             caption=f"Сообщений в файле: {len(rows)}" + (f" (последние {EXPORT_LIMIT} не вошли)" if truncated else ""))
 
 

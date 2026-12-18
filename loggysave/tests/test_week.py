@@ -35,6 +35,7 @@ def test_week_digest_text_and_escape():
     text = week_digest(_stats([0, 3, 9, 1, 0, 2, 4], top=("<b>Вася</b>", 7)))
     assert "Дайджест недели" in text and "Сохранено: <b>19</b>" in text
     assert "&lt;b&gt;Вася&lt;/b&gt;" in text and "<b>Вася</b>" not in text
+    assert '<tg-emoji emoji-id="5834775782433492415">🔥</tg-emoji>' in text
     assert "11.12 — 17.12" in text
     assert "воскресенье" in text  # 13.12.2026 — воскресенье, там максимум
 

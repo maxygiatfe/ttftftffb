@@ -59,9 +59,18 @@ class User(Base):
     autoreply_on: Mapped[bool] = mapped_column(Boolean, default=False)
     autoreply_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     banned: Mapped[bool] = mapped_column(Boolean, default=False)
+    digest_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    digest_sent: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    renewal_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    award_title: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    gift_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
     expiry_notified: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # о каком сроке уже напомнили
+    trial_started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    source_tag: Mapped[str | None] = mapped_column(String(32), nullable=True)
     trial_used: Mapped[bool] = mapped_column(Boolean, default=False)
     referred_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True, index=True)  # кто пригласил
+    ref_reward_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ref_reward_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     ref_rewarded: Mapped[bool] = mapped_column(Boolean, default=False)  # пригласивший уже получил бонус за этого человека
     ai_on: Mapped[bool] = mapped_column(Boolean, default=False)         # ИИ-автоответчик
     ai_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)  # инструкция для ИИ от владельца
@@ -218,6 +227,9 @@ class Payment(Base):
     id: Mapped[int] = mapped_column(PK, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(BigInteger, index=True)
     plan: Mapped[str] = mapped_column(String(16))
+    gift_to: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    gift_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    gift_end: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     method: Mapped[str] = mapped_column(String(16))  # stars | crypto
     amount: Mapped[float] = mapped_column(Float)
     currency: Mapped[str] = mapped_column(String(8))  # XTR | USD
@@ -276,6 +288,7 @@ def _add_missing_columns(sync_conn) -> None:
 # колонки, которые стали шифроваться: у зашифрованного значения длина больше, поэтому в PostgreSQL расширяем до TEXT
 _WIDEN = [("business_chats", "name"), ("business_chats", "username"), ("saved_messages", "sender_name")]
 _INDEXES = [
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_gift_token ON users (gift_token)",
     "CREATE INDEX IF NOT EXISTS ix_saved_owner_chat_id ON saved_messages (owner_id, chat_id, id)",
     "CREATE INDEX IF NOT EXISTS ix_saved_owner_id ON saved_messages (owner_id, id)",
     "CREATE INDEX IF NOT EXISTS ix_saved_date ON saved_messages (date)",
@@ -310,11 +323,11 @@ async def init_db() -> None:
                            .values(autoreply_on=False, ai_on=False))
 
 
-async def touch_user(s, tg_user, ref: int | None = None) -> User:
+async def touch_user(s, tg_user, ref: int | None = None, source: str | None = None) -> User:
     """ref: ID пригласившего (из ссылки t.me/бот?start=ref_ID). Учитывается только при первом знакомстве с пользователем."""
     u = await s.get(User, tg_user.id)
     if u is None:
-        u = User(id=tg_user.id)
+        u = User(id=tg_user.id, source_tag=source)
         if ref and ref != tg_user.id and await s.get(User, ref) is not None:
             u.referred_by = ref
         s.add(u)

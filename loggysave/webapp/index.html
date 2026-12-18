@@ -4,40 +4,99 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<title>LoggySave</title>
+<title>FoxySave</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
-<meta name="theme-color" content="#241532">
-<link rel="icon" type="image/png" href="/static/img/logo-192.png">
-<link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
-<link rel="stylesheet" href="/static/style.css?v=app3">
-<link rel="stylesheet" href="/static/holiday.css?v=app6">
-<link rel="stylesheet" href="/static/festive.css?v=7">
+<meta name="theme-color" content="#1c2444">
+<link rel="icon" href="/static/img/foxy.png">
+<link rel="stylesheet" href="/static/style.css?v=foxy3">
+<link rel="stylesheet" href="/static/advent.css?v=foxy3">
 </head>
 <body>
-<canvas id="snow" aria-hidden="true"></canvas>
 <main id="app">
 
   <!-- ───── вкладки ───── -->
   <section id="v-chats" class="view tab on" data-tab="chats">
-    <header class="bar">
-      <div class="garland" aria-hidden="true"></div>
-      <div class="top">
-        <img class="logo" src="/static/img/logo.webp" alt="" width="30" height="30"><h1>Чаты</h1>
-        <span id="ny"></span>
+    <div id="archive-scroll" class="scroll">
+      <header class="bar top">
+        <h1 class="brand">Foxy<span>Save</span></h1>
         <span id="connection" class="pill">Подключение…</span>
+      </header>
+      <div id="carousel" role="region" aria-label="Быстрые действия" hidden>
+        <div id="slide-track">
+          <div class="slide" id="cover" role="group" aria-label="Мой архив">
+            <img src="/static/img/fox.webp" alt="" draggable="false">
+            <div class="cover-copy">
+              <h2>Мой архив</h2><div class="slide-copy" id="volume"></div>
+              <button id="find-text"><span id="archive-action">Найти</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            </div>
+            <i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i>
+          </div>
+          <div class="slide" id="gift-slide" role="group" aria-label="Адвент" hidden>
+            <img src="/static/img/gift.webp" alt="" draggable="false">
+            <div class="cover-copy">
+              <h2>Адвент</h2><div class="slide-copy" id="gift-copy"></div>
+              <button id="gift-action">Календарь<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            </div>
+            <i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i>
+          </div>
+          <div class="slide" id="plan-slide" role="group" aria-label="Premium">
+            <img src="/static/img/crown.webp" alt="" draggable="false">
+            <div class="cover-copy">
+              <h2>Premium</h2><div class="slide-copy" id="plan-copy"></div>
+              <button id="plan-action">Подписка<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            </div>
+            <i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i>
+          </div>
+          <div class="slide" id="invite-slide" role="group" aria-label="Друзья">
+            <img src="/static/img/friends.webp" alt="" draggable="false">
+            <div class="cover-copy">
+              <h2>Друзья</h2><div class="slide-copy" id="invite-copy"></div>
+              <button id="invite-action">Пригласить<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            </div>
+            <i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i>
+          </div>
+        </div>
+        <div id="slide-dots"><button aria-label="Мой архив" aria-controls="cover"></button>
+<button aria-label="Адвент" aria-controls="gift-slide" hidden></button>
+<button aria-label="Premium" aria-controls="plan-slide"></button>
+<button aria-label="Друзья" aria-controls="invite-slide"></button>
+</div>
       </div>
-      <div class="field"><input id="q" type="search" placeholder="Имя или username" aria-label="Найти чат" autocomplete="off"></div>
-      <div id="chat-filters" class="filters" aria-label="Фильтр чатов">
-        <button class="filter on" data-filter="all" aria-pressed="true">Все чаты <span id="chat-count">0</span></button>
-        <button class="filter" data-filter="deleted" aria-pressed="false">С удалёнными</button>
+      <div id="archive-tools" hidden>
+        <div id="chat-filters" class="filters" aria-label="Фильтр чатов">
+          <button class="filter on" data-filter="all" aria-pressed="true">Все чаты <span id="chat-count">0</span></button>
+          <button class="filter" data-filter="deleted" aria-pressed="false">С удалёнными <span id="del-count"></span></button>
+          <button id="find-name" aria-controls="name-field" aria-expanded="false" aria-label="Найти чат по имени"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
+        </div>
+        <div id="name-field" class="field" hidden><input id="q" type="search" placeholder="Имя или @username" aria-label="Найти чат" autocomplete="off"></div>
+      </div>
+      <div id="list"></div>
+    </div>
+    <div id="winter-dock" hidden>
+      <div><b id="winter-date"></b><small id="winter-count"></small></div>
+      <button id="winter-bubble" aria-haspopup="dialog" aria-controls="advent">
+        <span class="winter-art" aria-hidden="true"></span>
+        <span>Адвент<small id="winter-hint"></small></span>
+      </button>
+    </div>
+  </section>
+
+  <section id="v-events" class="view tab" data-tab="events">
+    <header class="bar">
+      <div class="top"><h1>События</h1><span id="live-status" class="pill" role="status"></span></div>
+      <div class="filters" id="event-filters" aria-label="Фильтр событий">
+        <button class="filter on" data-event="all" aria-pressed="true">Все</button>
+        <button class="filter" data-event="edited" aria-pressed="false">Правки</button>
+        <button class="filter" data-event="deleted" aria-pressed="false">Удаления</button>
       </div>
     </header>
-    <div id="list" class="scroll"></div>
+    <button id="event-new" hidden>↑ Показать обновления</button>
+    <div id="event-list" class="scroll"></div>
   </section>
 
   <section id="v-search" class="view tab" data-tab="search">
     <header class="bar">
-      <div class="top"><img class="logo" src="/static/img/logo.webp" alt="" width="30" height="30"><h1>Поиск</h1></div>
+      <div class="top"><h1>Поиск</h1></div>
       <div class="field"><input id="gq" type="search" placeholder="Поиск по тексту сообщений" aria-label="Поиск по сообщениям" autocomplete="off"></div>
     </header>
     <div id="gres" class="scroll"></div>
@@ -45,21 +104,24 @@
 
   <section id="v-important" class="view tab" data-tab="important">
     <header class="bar">
-      <div class="top"><img class="logo" src="/static/img/logo.webp" alt="" width="30" height="30"><h1>Важные</h1></div>
+      <div class="top"><h1>Важные</h1></div>
     </header>
     <div id="imp" class="scroll"></div>
   </section>
 
   <section id="v-profile" class="view tab" data-tab="profile">
     <header class="bar">
-      <div class="top"><img class="logo" src="/static/img/logo.webp" alt="" width="30" height="30"><h1>Профиль</h1></div>
+      <div class="top"><h1>Профиль</h1><span class="pill" id="profile-connection"></span></div>
     </header>
-    <div id="prof" class="scroll"></div>
+    <div class="scroll"><div id="prof"></div><button id="advent-fab" hidden>Адвент-календарь <span id="advent-hint"></span></button></div>
   </section>
 
   <nav id="tabbar" aria-label="Разделы">
     <button class="tabbtn on" data-go="chats">
-      <svg viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-4.2 3.4A.5.5 0 0 1 4 20V6a1 1 0 0 1 0-1z"/></svg><span>Чаты</span>
+      <svg viewBox="0 0 24 24"><path d="M3 4h18v5H3z M5 9v11h14V9 M10 13h4"/></svg><span>Архив</span>
+    </button>
+    <button class="tabbtn" data-go="events">
+      <svg viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg><span>События</span>
     </button>
     <button class="tabbtn" data-go="search">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><span>Поиск</span>
@@ -75,7 +137,7 @@
   <!-- ───── переписка (поверх вкладок) ───── -->
   <section id="v-chat" class="view overlay off-right">
     <header class="bar chat-bar">
-      <button id="back" class="icon-btn" aria-label="Назад">‹</button>
+      <button id="back" class="icon-btn" aria-label="Назад"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
       <div id="c-av" class="avatar"></div>
       <div class="who"><b id="c-name"></b><span id="c-sub"></span></div>
       <button id="c-find" class="round-btn" aria-label="Поиск в чате">
@@ -83,7 +145,7 @@
       </button>
     </header>
     <div id="c-search" class="chat-search">
-      <input id="cq" type="search" placeholder="Поиск в этой переписке" autocomplete="off">
+      <input id="cq" type="search" aria-label="Поиск в переписке" placeholder="Поиск в переписке" autocomplete="off">
       <button id="cq-x" class="link-btn">Закрыть</button>
     </div>
     <div id="message-filters" class="filters message-filters" aria-label="Фильтр сообщений">
@@ -101,10 +163,71 @@
     </div>
   </section>
 
-  <button id="advent-fab" type="button" hidden aria-label="Адвент-календарь">
-    <svg class="star" viewBox="0 0 48 48" aria-hidden="true"><defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff3b0"/><stop offset="1" stop-color="#f0a21a"/></linearGradient></defs><path d="M24 4l5.4 11.6 12.6 1.6-9.3 8.7 2.4 12.5L24 32l-11.1 6.4 2.4-12.5L6 17.2l12.6-1.6z" fill="url(#sg)" stroke="#b36b00" stroke-width="1.5" stroke-linejoin="round"/><circle cx="19.5" cy="22" r="1.6" fill="#5b3300"/><circle cx="28.5" cy="22" r="1.6" fill="#5b3300"/><path d="M20 27q4 3.2 8 0" fill="none" stroke="#5b3300" stroke-width="1.6" stroke-linecap="round"/></svg>
-    <span class="txt"><b>Адвент</b><small id="advent-hint">Открыть</small></span><i class="dot"></i>
-  </button>
+
+  <section id="friends" role="dialog" aria-modal="true" aria-label="Друзья" hidden>
+    <div class="friends-head">
+      <button id="friends-back" aria-label="Назад"><svg viewBox="0 0 24 24"><path d="M14 5l-7 7 7 7"/></svg></button>
+      <h2>Друзья</h2>
+      <button id="friends-update" aria-label="Обновить статистику"><svg viewBox="0 0 24 24"><path d="M20 6v5h-5M20 11a8 8 0 1 0-1 5"/></svg></button>
+    </div>
+    <div class="scroll" id="friends-body">
+      <div class="friend-art">
+        <img src="/static/img/friends.webp" alt="">
+        <div><b id="friends-reward"></b><span id="friends-caption"></span></div>
+      </div>
+      <div id="friends-totals"></div>
+      <div class="friends-card">
+        <h3>Ваша ссылка</h3>
+        <div class="invite-url"><input id="friend-url" readonly aria-label="Персональная ссылка">
+          <button id="friend-copy" aria-label="Скопировать ссылку"><svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="3"/><path d="M15 5V4a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"/></svg></button>
+        </div>
+        <button id="friend-share"><svg viewBox="0 0 24 24"><path d="M3 11 21 3l-5 18-5-7-8-3Zm8 3L21 3"/></svg>Пригласить друга</button>
+      </div>
+      <div class="friends-card" id="friend-progress"></div>
+      <div class="friends-card" id="friends-history">
+        <h3>История бонусов</h3>
+        <div id="friend-rows"></div>
+        <p id="friend-legacy" hidden></p>
+        <button id="friend-more" hidden>Показать ещё</button>
+        <p id="friend-note" role="status"></p>
+      </div>
+    </div>
+  </section>
+  <section id="premium" role="dialog" aria-modal="true" aria-label="Foxy Premium" hidden>
+    <div class="plus-head">
+      <button id="plus-back" aria-label="Назад"><svg viewBox="0 0 24 24"><path d="M14 5l-7 7 7 7"/></svg></button>
+      <b>Foxy<span>Save</span></b>
+    </div>
+    <div class="scroll" id="plus-scroll">
+      <div class="royal">
+        <img src="/static/img/crown.webp" alt="">
+        <div><h2>Premium</h2><p id="plus-until"></p></div>
+      </div>
+      <div id="plus-options">
+        <div class="plan-title"><h3>Срок доступа</h3><span id="plus-discount"></span></div>
+        <div id="plan-list" role="group" aria-label="Выберите срок"></div>
+        <p id="plan-note"></p>
+      </div>
+      <h3 class="features-title">Возможности</h3>
+      <table class="comparison">
+        <thead><tr><th scope="col">Функция</th><th scope="col">Базовый</th><th scope="col">Premium</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Сохранение сообщений</th><td>Да</td><td>Да</td></tr>
+          <tr><th scope="row">Просмотр архива</th><td>—</td><td>Да</td></tr>
+          <tr><th scope="row">Поиск по тексту</th><td>—</td><td>Да</td></tr>
+          <tr><th scope="row">Лента событий</th><td>—</td><td>Да</td></tr>
+          <tr><th scope="row">История правок</th><td>—</td><td>Да</td></tr>
+          <tr><th scope="row">Важные сообщения</th><td>—</td><td>Да</td></tr>
+        </tbody>
+      </table>
+      <div id="plus-links"></div>
+    </div>
+    <div class="plus-foot">
+      <div id="plus-status" role="status"></div>
+      <button id="plus-trial" hidden></button>
+      <button id="plus-buy" disabled>Загрузка…</button>
+    </div>
+  </section>
   <div id="advent-bg"></div>
   <div id="advent" role="dialog" aria-label="Адвент-календарь" aria-modal="true" inert></div>
   <div id="sheet-bg"></div>
@@ -112,7 +235,6 @@
   <div id="lightbox" role="dialog" aria-label="Просмотр фото" aria-modal="true" inert></div>
   <div id="toast" role="status" aria-live="polite"></div>
 </main>
-<script src="/static/winter.js?v=app3"></script>
-<script src="/static/app.js?v=app11"></script>
+<script src="/static/app.js?v=foxy3"></script>
 </body>
 </html>

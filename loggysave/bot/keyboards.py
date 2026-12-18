@@ -43,52 +43,64 @@ def docs_rows():
 
 def start_kb():
     return kb([
-        [btn("Установить бот на IOS", cb="start:ios", style="success", icon="IOS")],
-        [btn("Установить бот на Android", cb="start:android", style="success", icon="ANDROID")],
-        [btn("Как подключить?", cb="start:how", style="primary", icon="HOW")],
-        [btn("Премиум", cb="premium:start", icon="PREMIUM"), btn("Тарифы", cb="tariffs:start", icon="STARS")],
+        [btn("Подключить FoxySave", cb="start:how", style="primary", icon="HOW")],
+        [btn("Посмотреть пример", cb="start:example", icon="HISTORY")],
+        [btn("Foxy Premium", cb="premium:start", icon="PREMIUM"),
+         btn("Поддержка", cb="menu:support", icon="TOOLS")],
         *docs_rows(),
     ])
 
 
 def disconnected_kb():
-    """Под сообщением «Вы отключили меня»: те же три кнопки подключения, что и на старте."""
-    return kb([
-        [btn("Установить бот на IOS", cb="start:ios", style="success", icon="IOS")],
-        [btn("Установить бот на Android", cb="start:android", style="success", icon="ANDROID")],
-        [btn("Как подключить?", cb="start:how", style="primary", icon="HOW")],
-    ])
+    return kb([[btn("Подключить заново", cb="start:how", style="primary", icon="HOW")],
+               [btn("Главное меню", cb="menu:main", icon="BACK")]])
 
 
 def back_start_kb():
-    return kb([[btn("Назад", cb="start:back", style="danger", icon="BACK")]])
+    return kb([[btn("Назад", cb="start:back", icon="BACK")]])
 
 
-def guide_kb():
+def guide_kb(retry=False):
     return kb([
-        [btn("Подключить", url="tg://settings/edit", style="success")],
-        [btn("Назад", cb="start:back", style="danger", icon="BACK")],
+        [btn("Открыть настройки", url="tg://settings/edit", style="primary", icon="TOOLS")],
+        [btn("Проверить ещё раз" if retry else "Проверить подключение", cb="start:check", style="success", icon="OK")],
+        *([[btn("Инструкция", cb="start:how", icon="HOW"), btn("Поддержка", cb="menu:support", icon="TOOLS")]] if retry else []),
+        [btn("Назад", cb="start:back", icon="BACK")],
     ])
 
 
-def main_kb(u):
-    chats = (
+def chats_button():
+    return (
         btn("Мои чаты", web_app=WebAppInfo(url=WEBAPP_URL), style="primary", icon="CHATS")
         if WEBAPP_URL
         else btn("Мои чаты", cb="chats", style="primary", icon="CHATS")
     )
 
+
+def main_kb(u):
     return kb([
-        [chats],
-        [btn("Мой профиль", cb="menu:profile", style="primary", icon="PROFILE"), btn("Мой статус", cb="menu:status", style="primary", icon="STATUS")],
-        [btn("Ещё", cb="menu:more", style="primary", icon="COMMANDS")],
-        [btn("Тот самый Премиум", cb="premium:menu", style="primary", icon="PREMIUM")],
-        [btn("Пригласить друзей", cb="menu:ref", style="primary", icon="PROMO"), btn("Поддержка", cb="menu:support", style="primary", icon="TOOLS")],
+        [chats_button()],
+        [btn("Профиль", cb="menu:profile", icon="PROFILE"), btn("Мой статус", cb="menu:status", icon="STATUS")],
+        [btn("Foxy Premium", cb="premium:menu", icon="PREMIUM"), btn("Друзья", cb="menu:ref", icon="PROMO")],
+        [btn("Ещё", cb="menu:more", icon="COMMANDS"), btn("Поддержка", cb="menu:support", icon="TOOLS")],
     ])
 
 
+def profile_kb(u):
+    rows = []
+    for label, key in (("Удаления", "deleted"), ("Правки", "edited")):
+        enabled = getattr(u, "notify_" + key)
+        rows.append([btn(label + (" · вкл." if enabled else " · выкл."), cb="toggle:" + key)])
+    enabled = u.renewal_enabled is not False
+    rows.append([btn("Продление · " + ("напоминать" if enabled else "выкл."),
+                     cb="renew:off" if enabled else "renew:on",icon="NOTIFY")])
+    if not u.connected:
+        rows.append([btn("Подключить чаты", cb="start:how", style="primary")])
+    return kb(rows + [[btn("Назад", cb="menu:main", icon="BACK")]])
+
+
 def back_menu_kb():
-    return kb([[btn("Назад", cb="menu:main", style="danger", icon="BACK")]])
+    return kb([[btn("Назад", cb="menu:main", icon="BACK")]])
 
 
 def premium_kb(origin: str, pct: int = 0, trial_days: int = 0):
@@ -102,5 +114,5 @@ def premium_kb(origin: str, pct: int = 0, trial_days: int = 0):
     rows.append([btn("Промокод", cb="promo", icon="PROMO")])
     rows.extend(docs_rows())
     back = "start:back" if origin == "start" else "menu:main"
-    rows.append([btn("Назад", cb=back, style="danger", icon="BACK")])
+    rows.append([btn("Назад", cb=back, icon="BACK")])
     return kb(rows)

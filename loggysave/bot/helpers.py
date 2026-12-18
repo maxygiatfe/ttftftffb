@@ -60,7 +60,7 @@ def achievements(st: dict) -> list[tuple[str, str, int, int]]:
         ("Охотник", "поймайте 25 удалённых", st["deleted"], 25),
         ("Ловец правок", "поймайте изменённое сообщение", st["edits"], 1),
         ("Библиотекарь", "добавьте 5 сообщений в «Мои важные»", st["bookmarks"], 5),
-        ("Тот самый Premium", "активируйте Premium", int(bool(st["premium"])), 1),
+        ("Foxy Premium", "активируйте Premium", int(bool(st["premium"])), 1),
     ]
 
 
@@ -102,10 +102,10 @@ def premium_text(rows: list[dict], pct: int = 0, code: str | None = None) -> str
         lines.append(line)
     head = "Тарифы" + (f" · скидка {pct}% по промокоду {html.escape(code or '')}" if pct else "")
     return (
-        f"{te('PREMIUM', '🙂')} <b>LoggySave Premium</b>\n\n"
-        f"<blockquote>— {te('AUTOREPLY', '💬')} Сохранение чатов и мини-апп «Мои чаты»\n"
-        f"— {te('NOTIFY', '🔔')} Удалённые и изменённые сообщения, история правок\n"
-        f"— {te('PIN', '📌')} «Мои важные» и команды прямо в чатах</blockquote>\n\n"
+        f"{te('PREMIUM', '🙂')} <b>Foxy Premium</b>\n\n"
+        f"<blockquote>— {te('AUTOREPLY', '💬')} Архив переписок в «Моих чатах»\n"
+        f"— {te('NOTIFY', '🔔')} Удалённые сообщения и история правок\n"
+        f"— {te('PIN', '📌')} Закладки и команды в чатах</blockquote>\n\n"
         f"<b>{head}</b>\n<blockquote>" + "\n".join(lines) + "</blockquote>\n\n"
         f"{te('CARD', '💳')} Оплата: {pay_methods_text()}\n"
     )
@@ -121,7 +121,7 @@ def tariffs_text(plans: dict, usd: dict, rub: dict) -> str:
             f"{te('STARS', '⭐')} {stars}   ·   {rub[code]} ₽   ·   ${usd[code]:.2f}"
         )
     return (
-        f"{te('PREMIUM', '🙂')} <b>Тарифы LoggySave Premium</b>\n\n"
+        f"{te('PREMIUM', '🙂')} <b>Тарифы Foxy Premium</b>\n\n"
         "<blockquote>" + "\n\n".join(blocks) + "</blockquote>\n\n"
         f"{te('STARS', '⭐')} Оплата: {pay_methods_text()}.\n"
         "Вопросы по оплате: /paysupport"
@@ -143,7 +143,7 @@ def chat_commands_text() -> str:
     return (
         f"{te('CHAT_CMDS', '💬')} <b>КОМАНДЫ В ЧАТАХ ЛС</b>\n\n"
         "<code>.нг</code> — сколько дней до Нового года\n\n"
-        "<code>.итог</code> — ваши итоги года в LoggySave\n\n"
+        "<code>.итог</code> — ваши итоги года в FoxySave\n\n"
         "<code>.наша стата</code> — статистика этой переписки\n\n"
         "<code>.мут</code> — заглушить собеседника: в чате появится «Мут включён» с кнопкой «Выключить», "
         "а его новые сообщения будут сразу удаляться, бот в этом чате молчит. "
@@ -223,7 +223,7 @@ def week_digest(st: dict) -> str:
     """Дайджест недели (st из stats.weekly_stats). Только счётчики и имя собеседника, без текста сообщений."""
     days = st["days"]
     counts = [c for _d, c in days]
-    if st["saved"] == 0:
+    if st["saved"] == 0 and not st["deleted"] and not st["edits"]:
         return (f"{te('STATS', '📊')} <b>Дайджест недели</b>\n\n"
                 "За последние 7 дней сообщений не сохранено. Как только кто-то напишет, здесь появится сводка.")
     best_day, best = max(days, key=lambda x: x[1])
@@ -236,12 +236,12 @@ def week_digest(st: dict) -> str:
         f"Сохранено: <b>{st['saved']}</b>",
         f"Удалённых поймано: <b>{st['deleted']}</b>",
         f"Правок поймано: <b>{st['edits']}</b>",
-        f"Самый живой день: <b>{_WEEKDAYS[best_day.weekday()]}</b> ({best})",
+        f"Самый живой день: <b>{_WEEKDAYS[best_day.weekday()]}</b> ({best})" if best else "Новых сообщений нет.",
     ]
     if st.get("top_chat"):
         _cid, n, name = st["top_chat"]
         lines.append(f"Больше всего переписки: <b>{html.escape(name) if name else 'без имени'}</b> ({n})")
     run = streak(counts)
     if run >= 2:
-        lines.append(f"🔥 Серия: <b>{run} {plural(run, 'день', 'дня', 'дней')}</b> подряд")
+        lines.append(f"{te('FIRE', '🔥')} Серия: <b>{run} {plural(run, 'день', 'дня', 'дней')}</b> подряд")
     return "\n".join(lines)

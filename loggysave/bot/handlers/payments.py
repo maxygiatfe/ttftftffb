@@ -10,7 +10,7 @@ from aiogram.types import CallbackQuery, LabeledPrice, Message, PreCheckoutQuery
 from .. import crypto, keyboards as k, rollypay
 from ..config import BOT_USERNAME, CRYPTO_TOKEN, PAY_BANNER, ROLLYPAY_ENABLED, ROLLYPAY_METHODS
 from ..emoji import te
-from ..db import PLANS, Payment, Session, UserPromo
+from ..db import PLANS, Payment, Session, UserPromo, User
 from ..media import show
 from ..maintenance import alert_admins
 from ..shop import (activate, active_promo, check_crypto, check_promo, check_rollypay, expire_stale_promo_payments,
@@ -60,7 +60,7 @@ def plan_text(plan: str, pct: int, code: str | None) -> str:
         usd, usd_base = f"${usd_price(plan, pct):.2f}", f"${usd_price(plan):.2f}"
         lines.append(f"{te('CRYPTO', '💎')} Криптовалюта: " + (f"<s>{usd_base}</s> <b>{usd}</b>" if pct else f"<b>{usd}</b>"))
     promo = f"\n{te('PROMO', '🎟')} Скидка {pct}% по промокоду {html.escape(code or '')}" if pct else ""
-    return (f"{te('PREMIUM', '🙂')} <b>Тариф: {title}</b>{period}{promo}\n\n"
+    return (f"{te('PREMIUM', '🙂')} <b>Foxy Premium · {title}</b>{period}{promo}\n\n"
             "<blockquote>" + "\n".join(lines) + "</blockquote>\n\nВыберите способ оплаты:")
 
 
@@ -111,12 +111,12 @@ async def pay_stars(c: CallbackQuery, bot: Bot):
     title = PLANS[plan][0]
     await bot.send_invoice(
         chat_id=c.from_user.id,
-        title=f"Premium: {title}",
-        description="Доступ ко всем функциям LoggySave",
+        title=f"Foxy Premium · {title}",
+        description="Доступ ко всем функциям FoxySave",
         payload=f"pay:{pid}",
         provider_token="",
         currency="XTR",
-        prices=[LabeledPrice(label=f"Premium {title}", amount=int(stars))],
+        prices=[LabeledPrice(label=f"Foxy Premium {title}", amount=int(stars))],
     )
     await c.answer()
 
@@ -134,6 +134,10 @@ async def pre_checkout(q: PreCheckoutQuery):
             ok = bool(p and p.status == "pending" and p.method == "stars"
                       and p.user_id == q.from_user.id and q.total_amount == int(p.amount)
                       and q.currency == p.currency == "XTR")
+            if ok and p.gift_to:
+                from .gifts import eligible
+                friend = await s.get(User, p.gift_to)
+                ok = eligible(friend,p.user_id) and bool(p.gift_token) and friend.gift_token == p.gift_token
     except Exception:
         log.exception("pre_checkout")
     if ok:
@@ -180,7 +184,7 @@ async def pay_rolly(c: CallbackQuery, bot: Bot):
     pid, rub = await create_payment(c.from_user.id, plan, "rollypay")
     try:
         res = await rollypay.create_payment(
-            rub, make_order_id(pid), f"LoggySave Premium: {PLANS[plan][0]}",
+            rub, make_order_id(pid), f"Foxy Premium: {PLANS[plan][0]}",
             redirect_url=f"https://t.me/{BOT_USERNAME}", metadata={"payment_id": pid, "user_id": c.from_user.id},
             method=method,
         )
@@ -223,7 +227,7 @@ async def pay_crypto(c: CallbackQuery):
         return await c.answer("Оплата криптой пока недоступна", show_alert=True)
     pid, usd = await create_payment(c.from_user.id, plan, "crypto")
     try:
-        inv = await crypto.create_invoice(usd, f"LoggySave Premium: {PLANS[plan][0]}", str(pid))
+        inv = await crypto.create_invoice(usd, f"Foxy Premium: {PLANS[plan][0]}", str(pid))
     except Exception:
         log.exception("createInvoice")
         async with Session() as s:

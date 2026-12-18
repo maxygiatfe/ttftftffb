@@ -8,7 +8,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BOT_TOKEN = os.environ["BOT_TOKEN"]
-BOT_USERNAME = os.getenv("BOT_USERNAME", "LoggySavebot")
+BACKUP_BOT_USERNAME = os.getenv("BOT_USERNAME", "LoggySavebot").strip().lstrip("@") or "LoggySavebot"
+BOT_USERNAME = os.getenv("PUBLIC_BOT_USERNAME", "foxysaveapp").strip().lstrip("@") or BACKUP_BOT_USERNAME
 ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x}
 WEBAPP_URL = os.getenv("WEBAPP_URL", "").strip()
 
@@ -20,9 +21,12 @@ elif _db.startswith("postgresql://"):
 DATABASE_URL = _db
 
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
-BANNER = "banner.png"   # основной баннер LoggySave
-PAY_BANNER = "pay.jpg"   # баннер экранов оплаты
-GUIDE = "guide.png"     # инструкция подключения (4 шага)
+BANNER = "banner.jpg"
+PAY_BANNER = "pay.jpg"
+GUIDE = "guide.jpg"
+FRIENDS_BANNER = "friends.jpg"
+PROFILE_BANNER = "profile.jpg"
+SUPPORT_BANNER = "support.jpg"
 
 # ---- оплата ----
 CRYPTO_TOKEN = os.getenv("CRYPTOBOT_TOKEN", "").strip()          # токен из @CryptoBot → Crypto Pay

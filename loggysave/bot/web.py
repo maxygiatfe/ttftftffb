@@ -6,16 +6,18 @@ import json
 import logging
 import time
 import uuid
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from collections import deque
 from collections import OrderedDict
 from io import BytesIO
 from urllib.parse import parse_qsl
 
 from aiogram import Bot
+from aiogram.types import LabeledPrice
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from aiohttp import web
 from aiohttp.web_response import ContentCoding
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from . import rollypay
 from .advent import advent_state, open_today
@@ -23,8 +25,13 @@ from .config import (AI_ENABLED, BOT_TOKEN, BOT_USERNAME, MEDIA_CACHE as CACHE, 
                      RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM, ROLLYPAY_SIGNING_SECRET, SUPPORT_URL, TERMS_URL,
                      TRIAL_DAYS, WEBAPP_DIR)
 from .db import Bookmark, BusinessChat, MessageVersion, SavedMessage, Session, User
-from .shop import can_trial, process_rollypay_event, ref_link, ref_stats, start_trial
-from .stats import owner_stats
+from .db import Payment, PLANS
+from .pricing import stars_price
+from .shop import active_promo, expire_stale_promo_payments
+from .events import event_page, parse_cursor
+from .shop import can_trial, process_rollypay_event, ref_link, ref_stats, referral_history, start_trial
+from .stats import activity_days, owner_stats
+from .config import TZ
 
 log = logging.getLogger(__name__)
 BOT_KEY = web.AppKey("bot", Bot)
@@ -194,6 +201,95 @@ async def api_me(request: web.Request):
         return web.json_response(await me_payload(s, request["owner"], uid))
 
 
+async def api_referrals(request: web.Request):
+    uid = request["uid"]
+    offset = qint(request.query, "offset")
+    if not 0 <= offset < 2**31:
+        raise web.HTTPBadRequest(text="bad offset")
+    async with Session() as s:
+        history = await referral_history(s, uid, offset)
+        summary = await ref_stats(s, uid)
+    return web.json_response({"link": ref_link(uid), "bonus_per_invite": REF_BONUS_DAYS,
+                              **summary, **history})
+
+
+async def api_activity(request: web.Request):
+    if not premium_owner(request):
+        return locked()
+    name = request.query.get("tz", "")
+    try:
+        tz = ZoneInfo(name) if name and len(name) <= 64 else TZ
+    except (ValueError, ZoneInfoNotFoundError):
+        tz = TZ
+    async with Session() as s:
+        days = await activity_days(s, request["uid"], tz)
+    return web.json_response({"days": days, "tz": str(tz)})
+
+
+async def api_plans(request: web.Request):
+    uid = request["uid"]
+    async with Session() as s:
+        promo = await active_promo(s, uid)
+    pct = promo.percent if promo else 0
+    return web.json_response({
+        "discount": pct,
+        "plans": [{"code": code, "title": title, "days": days, "base": base,
+                   "stars": stars_price(code, pct)}
+                  for code, (title, days, base) in PLANS.items()],
+    })
+
+
+async def api_invoice(request: web.Request):
+    uid = request["uid"]
+    body = await read_json(request)
+    plan = body.get("plan")
+    if not isinstance(plan, str) or plan not in PLANS:
+        raise web.HTTPBadRequest(text="bad plan")
+    async with Session() as s:
+        owner = await s.get(User, uid)
+        if not owner or owner.banned or owner.premium_forever:
+            return web.json_response({"error": "unavailable"}, status=409)
+        promo = await active_promo(s, uid)
+        amount = stars_price(plan, promo.percent if promo else 0)
+        if body.get("stars") != amount:
+            return web.json_response({"error": "price_changed"}, status=409)
+        payment = Payment(user_id=uid, plan=plan, method="stars", amount=amount,
+                          currency="XTR", promo_code=promo.code if promo else None)
+        s.add(payment)
+        await s.flush()
+        pid = payment.id
+        if promo:
+            await expire_stale_promo_payments(s, uid, pid)
+        await s.commit()
+    title, days, _ = PLANS[plan]
+    try:
+        url = await request.app[BOT_KEY].create_invoice_link(
+            title=f"Foxy Premium · {title}",
+            description=f"Доступ на {days} дн. Без автопродления." if days else "Бессрочный доступ к Premium.",
+            payload=f"pay:{pid}", provider_token="", currency="XTR",
+            prices=[LabeledPrice(label=f"Premium · {title}", amount=amount)], request_timeout=12)
+    except Exception:
+        log.warning("Не удалось создать счёт Stars для заказа %s", pid)
+        async with Session() as s:
+            await s.execute(update(Payment).where(Payment.id == pid, Payment.status == "pending")
+                            .values(status="expired"))
+            await s.commit()
+        return web.json_response({"error": "invoice_failed"}, status=502)
+    return web.json_response({"id": pid, "url": url})
+
+
+async def api_invoice_status(request: web.Request):
+    pid = qint(request.query, "id")
+    if not 0 < pid < 2**63:
+        raise web.HTTPBadRequest(text="bad id")
+    async with Session() as s:
+        status = await s.scalar(select(Payment.status).where(
+            Payment.id == pid, Payment.user_id == request["uid"], Payment.method == "stars"))
+    if not status:
+        raise web.HTTPNotFound()
+    return web.json_response({"status": status})
+
+
 async def api_trial(request: web.Request):
     uid = request["uid"]
     async with Session() as s:
@@ -303,10 +399,18 @@ async def api_messages(request: web.Request):
     before = qint(q, "before", 0, 0) or None
     around = qint(q, "around", 0, 0) or None  # окно вокруг найденного сообщения (переход из поиска)
     base = (SavedMessage.owner_id == uid, SavedMessage.chat_id == chat_id)
+    mode = q.get("mode", "all")
+    filters = {"deleted": SavedMessage.deleted_at.is_not(None),
+               "edited": SavedMessage.edited_at.is_not(None),
+               "media": SavedMessage.file_id.is_not(None)}
+    if mode != "all":
+        if mode not in filters or around:
+            return web.json_response({"error": "invalid_filter"}, status=400)
+        base += (filters[mode],)
     async with Session() as s:
         stamp = None
         if before is None and around is None:  # отпечаток нужен только для свежей порции
-            stamp = await owner_stamp(s, uid, chat_id)
+            stamp = mode + ":" + await owner_stamp(s, uid, chat_id)
             if q.get("stamp") == stamp:
                 return web.json_response({"same": True, "stamp": stamp})
         if around:
@@ -320,9 +424,9 @@ async def api_messages(request: web.Request):
             stmt = select(SavedMessage).where(*base)
             if before:
                 stmt = stmt.where(SavedMessage.id < before)
-            rows = (await s.execute(stmt.order_by(SavedMessage.id.desc()).limit(limit))).scalars().all()
-            rows.reverse()
-            more = len(rows) == limit
+            rows = (await s.execute(stmt.order_by(SavedMessage.id.desc()).limit(limit + 1))).scalars().all()
+            more = len(rows) > limit
+            rows = list(reversed(rows[:limit]))
         ids = [r.id for r in rows]
         counts, starred = {}, set()
         if ids:
@@ -338,6 +442,7 @@ async def api_messages(request: web.Request):
             "id": r.id, "out": r.is_outgoing, "type": r.content_type, "text": r.text,
             "media": bool(r.file_id), "url": file_url(r.id, uid) if r.file_id else None,
             "date": iso(r.date), "edited": r.edited_at is not None,
+            "deleted_at": iso(r.deleted_at), "edited_at": iso(r.edited_at),
             "deleted": r.deleted_at is not None, "versions": counts.get(r.id, 0), "star": r.id in starred,
         } for r in rows],
     })
@@ -417,6 +522,22 @@ async def api_search(request: web.Request):
 MAX_BOOKMARKS = 500
 
 
+async def api_events(request: web.Request):
+    if not premium_owner(request):
+        return locked()
+    mode = request.query.get("mode", "all")
+    if mode not in ("all", "edited", "deleted"):
+        raise web.HTTPBadRequest(text="bad mode")
+    try:
+        before = parse_cursor(request.query.get("before"))
+    except (ValueError, OverflowError):
+        raise web.HTTPBadRequest(text="bad cursor")
+    async with Session() as session:
+        data = await event_page(session, request["uid"], mode, before,
+                                stamp=request.query.get("stamp"))
+    return web.json_response(data, headers={"Cache-Control": "no-store"})
+
+
 async def api_important(request: web.Request):
     if not premium_owner(request):
         return locked()
@@ -476,7 +597,8 @@ async def api_history(request: web.Request):
             return web.json_response({"error": "not_found"}, status=404)
         vers = (await s.execute(
             select(MessageVersion).where(MessageVersion.message_pk == pk).order_by(MessageVersion.id))).scalars().all()
-    return web.json_response({"items": [v.text for v in vers] + [row.text]})
+    return web.json_response({"items": [v.text for v in vers] + [row.text],
+                              "dates": [iso(row.date)] + [iso(v.created_at) for v in vers]})
 
 
 _download_locks = [asyncio.Lock() for _ in range(128)]
@@ -628,11 +750,17 @@ async def start_web(bot: Bot) -> web.AppRunner:
     app.router.add_post("/webhooks/rollypay", rollypay_webhook)
     app.router.add_get("/api/me", api_me)
     app.router.add_get("/api/avatar", api_avatar)
+    app.router.add_get("/api/referrals", api_referrals)
+    app.router.add_get("/api/activity", api_activity)
+    app.router.add_get("/api/plans", api_plans)
+    app.router.add_post("/api/invoice", api_invoice)
+    app.router.add_get("/api/invoice/status", api_invoice_status)
     app.router.add_post("/api/trial", api_trial)
     app.router.add_get("/api/advent", api_advent)
     app.router.add_post("/api/advent/open", api_advent_open)
     app.router.add_post("/api/settings", api_settings)
     app.router.add_get("/api/search", api_search)
+    app.router.add_get("/api/events", api_events)
     app.router.add_get("/api/important", api_important)
     app.router.add_post("/api/bookmark", api_bookmark)
     app.router.add_get("/api/chats", api_chats)

@@ -3,7 +3,7 @@ import html
 import json
 import logging
 import re
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command
@@ -16,12 +16,12 @@ from .. import keyboards as k
 from .. import secure
 from ..config import (AI_BUSY_MINUTES, AI_ENABLED, BANNER, PAY_BANNER, PRICES_RUB, PRICES_USD, PRIVACY_URL, RETENTION_DAYS_FREE, RETENTION_DAYS_PREMIUM,
                       SUPPORT_CONTACT, SUPPORT_URL, TERMS_URL, TZ)
-from ..maintenance import purge_cached, supervised
+from ..maintenance import purge_cached
 from ..db import (PLANS, AiLog, AutoReplyLog, Bookmark, BusinessChat, MessageVersion, MutedChat, Payment, SavedMessage, Session, User,
                   now, touch_user)
 from .. import ai as ai_mod
 from ..emoji import te
-from ..helpers import (achievements, achievements_text, bot_commands_text, chat_commands_text, commands_menu_text,
+from ..helpers import (bot_commands_text, chat_commands_text, commands_menu_text,
                        my_stats_text, tariffs_text, year_summary)
 from ..media import send_photo, show
 from ..stats import owner_stats
@@ -44,7 +44,8 @@ def back_btn(cb: str = "menu:main"):
 async def more_menu(c: CallbackQuery):
     await show(c, BANNER, f"{te('COMMANDS', '📋')} <b>Ещё</b>\n\nСохранённое, достижения и полезные команды.", k.kb([
         [k.btn("Мои важные", cb="menu:important", icon="IMPORTANT")],
-        [k.btn("Достижения", cb="menu:achievements", icon="ACHIEVEMENTS")],
+        [k.btn("Итоги недели",cb="menu:week",icon="STATS"),k.btn("Достижения",cb="menu:achievements",icon="ACHIEVEMENTS")],
+        [k.btn("Подарки Premium",cb="menu:gifts",icon="GIFT",style="primary")],
         [k.btn("Все команды", cb="menu:commands", icon="COMMANDS")],
         [k.btn("Язык", cb="menu:lang", icon="LANG")],
         [back_btn()],
@@ -117,19 +118,6 @@ async def imp_del(c: CallbackQuery):
 
 
 # ───────────────────────── Достижения ─────────────────────────
-
-@router.callback_query(F.data == "menu:achievements")
-async def achievements_menu(c: CallbackQuery):
-    async with Session() as s:
-        u = await touch_user(s, c.from_user)
-        st = await owner_stats(s, u.id)
-        await s.commit()
-    st["connected"], st["premium"] = u.connected, u.is_premium
-    await show(c, BANNER, achievements_text(achievements(st)), k.kb([[back_btn()]]))
-    await c.answer()
-
-
-# ───────────────────────── Команды ─────────────────────────
 
 def commands_kb():
     return k.kb([
@@ -444,7 +432,7 @@ async def export_data(m: Message):
         } for r in rows],
     }
     blob = json.dumps(data, ensure_ascii=False, indent=1).encode()
-    await m.answer_document(BufferedInputFile(blob, filename="loggysave_export.json"),
+    await m.answer_document(BufferedInputFile(blob, filename="foxysave_export.json"),
                             caption=f"Сообщений в файле: {len(rows)}" + (f" (последние {EXPORT_LIMIT} не вошли)" if truncated else ""))
 
 
@@ -469,31 +457,3 @@ async def paysupport(m: Message):
     )
 
 
-# ───────────────────────── Напоминание об окончании Premium ─────────────────────────
-
-async def premium_reminder_once(bot: Bot) -> None:
-    async with Session() as s:
-        soon = now() + timedelta(days=3)
-        users = (await s.execute(select(User).where(
-            User.premium_forever.is_not(True), User.banned.is_not(True),
-            User.premium_until.is_not(None), User.premium_until > now(), User.premium_until <= soon,
-        ))).scalars().all()
-        for u in users:
-            if u.expiry_notified == u.premium_until:
-                continue
-            u.expiry_notified = u.premium_until  # помечаем сразу: даже если отправка не удалась, не спамим
-            try:
-                await bot.send_message(
-                    u.id,
-                    f"{te('PREMIUM', '🙂')} <b>Premium скоро закончится</b>\n\n"
-                    f"Действует до {u.premium_until:%d.%m.%Y}. Продлите, чтобы бот не перестал показывать "
-                    "удалённые и изменённые сообщения.",
-                    reply_markup=k.kb([[k.btn("Продлить", cb="premium:menu", style="success", icon="PREMIUM")]]),
-                )
-            except Exception:
-                log.info("не удалось отправить напоминание пользователю %s", u.id)
-        await s.commit()
-
-
-async def premium_reminder(bot: Bot) -> None:
-    await supervised(bot, "напоминания о Premium", lambda: premium_reminder_once(bot), 3600)

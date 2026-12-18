@@ -577,7 +577,7 @@ def open_url(peer) -> str:
 def notif_kb(peer, hist_pk: int | None = None, imp_pk: int | None = None):
     row = [k.btn("Открыть чат", url=open_url(peer), style="success", icon="OPEN_CHAT")]
     if hist_pk:
-        row.append(k.btn("История правок", cb=f"hist:{hist_pk}", style="danger", icon="HISTORY"))
+        row.append(k.btn("История правок", cb=f"hist:{hist_pk}", icon="HISTORY"))
     rows = [row]
     if imp_pk:
         rows.append([k.btn("В важные", cb=f"imp:add:{imp_pk}", icon="IMPORTANT")])
@@ -618,7 +618,7 @@ async def notify_edited(bot: Bot, owner: User, peer, pk: int, old: str | None, n
         return
     await safe_send(lambda: bot.send_message(
         owner.id,
-        f"{te('EDIT', '✏️')} <b>Изменено сообщение</b>\n{te('PROFILE', '👤')} {who}\n\n<b>Было:</b>\n{quote(old)}<b>Стало:</b>\n{quote(new)}",
+        f"{te('EDIT', '✏️')} <b>Сообщение изменено</b>\n{te('PROFILE', '👤')} {who}\n\n<b>До правки</b>\n{quote(old, 1650)}\n<b>После правки</b>\n{quote(new, 1650)}",
         reply_markup=notif_kb(peer, hist_pk=pk, imp_pk=pk),
         link_preview_options={"is_disabled": True},
     ))
@@ -627,7 +627,7 @@ async def notify_edited(bot: Bot, owner: User, peer, pk: int, old: str | None, n
 async def _send_deleted_one(bot: Bot, owner: User, peer, r: SavedMessage, edited: set[int]):
     who = who_html(peer)
     kb = notif_kb(peer, hist_pk=r.id if r.id in edited else None, imp_pk=r.id)
-    head = f"{te('TRASH', '🗑')} <b>Удалено сообщение</b>\n{te('PROFILE', '👤')} {who}"
+    head = f"{te('TRASH', '🗑')} <b>Сообщение удалено</b>\n{te('PROFILE', '👤')} {who}"
 
     def text_msg(extra: str = ""):
         return lambda: bot.send_message(owner.id, f"{head}{extra}\n\n{quote(r.text)}", reply_markup=kb,
@@ -702,7 +702,7 @@ async def history(c: CallbackQuery):
     total, hidden = len(entries), 0
     if total > 8:
         hidden, entries = total - 8, entries[-8:]
-    parts = [f"{te('EDIT', '✏️')} <b>История правок</b>\n{te('PROFILE', '👤')} {who_html(peer)}\n"]
+    parts = [f"{te('HISTORY', '🕘')} <b>История правок</b>\n{te('PROFILE', '👤')} {who_html(peer)}\n"]
     if hidden:
         parts.append(f"<i>Ранние версии скрыты: {hidden}</i>\n")
     for j, text in enumerate(entries):

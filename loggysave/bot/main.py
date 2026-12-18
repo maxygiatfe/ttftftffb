@@ -13,7 +13,7 @@ import os
 from . import secure
 from .config import ADMIN_IDS, BOT_TOKEN, CRYPTO_TOKEN, DATABASE_URL, ROLLYPAY_ENABLED, ROLLYPAY_SIGNING_SECRET, SENTRY_DSN
 from .db import Session, User, engine, init_db
-from .handlers import admin, business, features, messages, payments, user
+from .handlers import admin, benefits, business, features, gifts, messages, payments, user
 from .handlers import status, support
 from .maintenance import media_cache_step, retention_step, supervised
 from .media import load_file_ids
@@ -69,8 +69,8 @@ async def main() -> None:
     dp = Dispatcher(storage=MemoryStorage())
     dp.message.outer_middleware(BanMiddleware())
     dp.callback_query.outer_middleware(BanMiddleware())
-    dp.include_routers(admin.router, business.router, messages.router, payments.router, status.router, support.router, features.router, user.router)
-    await bot.set_my_commands([BotCommand(command="start", description="Панель управления")])
+    dp.include_routers(admin.router, business.router, messages.router, payments.router, status.router, support.router, benefits.router, gifts.router, features.router, user.router)
+    await bot.set_my_commands([BotCommand(command="start", description="Открыть FoxySave")])
     await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
     web_runner = await start_web(bot)
     await bot.delete_webhook(drop_pending_updates=False)
@@ -83,7 +83,8 @@ async def main() -> None:
                 pass
     background = [  # храним ссылки, иначе сборщик мусора может убить задачи
         asyncio.create_task(supervised(bot, "статусы профиля", lambda: status.refresh_statuses(bot), 60)),
-        asyncio.create_task(features.premium_reminder(bot)),
+        asyncio.create_task(supervised(bot, "напоминания Premium", lambda: benefits.scheduled(bot), 3600)),
+        asyncio.create_task(supervised(bot, "итоги недели", lambda: benefits.scheduled(bot,weekly=True), 3600)),
         asyncio.create_task(supervised(bot, "срок хранения данных", retention_step, 6 * 3600)),
         asyncio.create_task(supervised(bot, "очистка кэша медиа", media_cache_step, 1800)),
         asyncio.create_task(supervised(bot, "кэш мутов", messages.refresh_mute_cache, 60)),
