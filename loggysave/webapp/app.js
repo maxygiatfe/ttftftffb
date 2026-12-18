@@ -1753,8 +1753,6 @@
     const ready = active && d.doors.some(x => x.state === "today");
     seasonalSlide(active, ready);
     if (!active) return;
-    $("#winter-date").textContent = d.today + " декабря";
-    $("#winter-count").textContent = "Открыто " + d.opened + " из " + d.doors.length;
     $("#winter-bubble").classList.toggle("ready", ready);
     $("#winter-hint").textContent = $("#advent-hint").textContent =
       ready ? "Открыть подарок" : "Подарок получен";

@@ -1,5 +1,5 @@
 /* Отдельная строка под областью прокрутки. */
-#winter-dock{flex:none;display:flex;align-items:center;justify-content:space-between;padding:7px var(--pad) 8px;gap:6px;border-top:1px solid #becdff22;background:linear-gradient(115deg,#222d51,#161d35);font-size:14px}
+#winter-dock{flex:none;display:flex;justify-content:flex-end;padding:6px var(--pad) 8px}
 #winter-dock small{display:block;color:#bbc7e6;font-size:12px}
 .winter-art{display:block;flex:none;aspect-ratio:1;background:url('/static/img/winter.webp') 0 0/400% 400% no-repeat;pointer-events:none}
 #winter-bubble{position:relative;display:flex;align-items:center;text-align:left;gap:8px;min-height:48px;padding:3px 17px 3px 7px;border-radius:32px;background:linear-gradient(135deg,#455eae,#303367);border:1px solid #aebeffae;box-shadow:inset 0 2px #ffffff18,0 4px 10px #080f2880;font-weight:850;font-size:16px;line-height:1.16}
