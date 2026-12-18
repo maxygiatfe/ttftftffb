@@ -1,9 +1,30 @@
-/* Отдельная строка под областью прокрутки. */
-#winter-dock{flex:none;display:flex;justify-content:flex-end;padding:6px var(--pad) 8px}
-#winter-dock small{display:block;color:#bbc7e6;font-size:12px}
+/* Keep the gift action in the archive header and leave the list its full height. */
+.winter #archive-scroll>.top{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;
+  align-items:center;gap:3px 8px;padding-block:10px 12px
+}
+.winter #archive-scroll .brand{grid-area:1/1;line-height:1.13;font-size:clamp(23px,7vw,27px);white-space:nowrap}
+.winter #connection{grid-area:2/1;justify-self:start;padding:0 0 0 2px;background:none;border:0;font-size:11px;gap:5px}
+.winter #connection::before{width:6px;height:6px}
+#winter-dock{grid-area:1/2/3/3;justify-self:end}
+#winter-dock small{display:block;font-size:11px}
+#archive-scroll{
+  padding-bottom:22px;
+  -webkit-mask-image:linear-gradient(black calc(100% - 16px),transparent);
+  mask-image:linear-gradient(black calc(100% - 16px),transparent)
+}
 .winter-art{display:block;flex:none;aspect-ratio:1;background:url('/static/img/winter.webp') 0 0/400% 400% no-repeat;pointer-events:none}
-#winter-bubble{position:relative;display:flex;align-items:center;text-align:left;gap:8px;min-height:48px;padding:3px 17px 3px 7px;border-radius:32px;background:linear-gradient(135deg,#455eae,#303367);border:1px solid #aebeffae;box-shadow:inset 0 2px #ffffff18,0 4px 10px #080f2880;font-weight:850;font-size:16px;line-height:1.16}
-#winter-bubble .winter-art{width:42px}
+#winter-bubble{position:relative;display:flex;align-items:center;text-align:left;gap:6px;min-height:46px;padding:3px 13px 3px 6px;border-radius:32px;background:linear-gradient(135deg,#455eae,#303367);border:1px solid #aebeffae;box-shadow:inset 0 2px #ffffff18,0 4px 10px #080f2880;font-weight:850;font-size:16px;line-height:1.16}
+#winter-bubble .winter-art{width:37px}
+@media(max-width:350px){
+  #winter-bubble{font-size:14px;gap:3px;padding-inline:4px 9px}
+  #winter-bubble .winter-art{width:32px}
+  #winter-bubble small{font-size:10px}
+}
+@media(max-width:300px){
+  #winter-bubble{width:46px;justify-content:center;padding:0}
+  #winter-bubble>span:last-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
 #winter-bubble small{color:#ffdc84;font-weight:650;margin-top:3px}
 #winter-bubble.ready{animation:bob 3.8s ease-in-out infinite}
 #winter-bubble.ready::after{content:"";position:absolute;right:4px;top:1px;width:9px;height:9px;border-radius:50%;background:#ff6579;border:2px solid #fff}
@@ -49,7 +70,7 @@
 .winter-prize h2{font-size:30px;color:#ffe194}
 .winter-prize .claim{max-width:245px;margin:26px 0 10px}
 @keyframes surprise{0%{transform:scale(.4) rotate(-14deg)}70%{transform:scale(1.09) rotate(5deg)}}
-@media(max-height:540px){.winter-banner{display:none}.winter-header{min-height:44px}#winter-dock{padding-block:3px}#winter-bubble.ready{animation:none}#archive-tools{position:static}}
+@media(max-height:540px){.winter-banner{display:none}.winter-header{min-height:44px}#winter-bubble.ready{animation:none}#archive-tools{position:static}}
 @media(prefers-reduced-motion:reduce){#winter-bubble.ready,.door.today .winter-art,.winter-prize .winter-art,#advent.on{animation:none}}
 
 /* Each path travels one tile height and ends at its original horizontal offset. */

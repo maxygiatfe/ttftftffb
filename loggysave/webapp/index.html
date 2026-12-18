@@ -8,8 +8,8 @@
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <meta name="theme-color" content="#1c2444">
 <link rel="icon" href="/static/img/foxy.png">
-<link rel="stylesheet" href="/static/style.css?v=magic2">
-<link rel="stylesheet" href="/static/advent.css?v=magic2">
+<link rel="stylesheet" href="/static/style.css?v=magic3">
+<link rel="stylesheet" href="/static/advent.css?v=magic3">
 </head>
 <body>
 <main id="app">
@@ -22,6 +22,12 @@
       <header class="bar top">
         <h1 class="brand">Foxy<span>Save</span></h1>
         <span id="connection" class="pill">Подключение…</span>
+        <div id="winter-dock" hidden>
+          <button id="winter-bubble" aria-haspopup="dialog" aria-controls="advent">
+            <span class="winter-art" aria-hidden="true"></span>
+            <span>Адвент<small id="winter-hint"></small></span>
+          </button>
+        </div>
       </header>
       <div id="carousel" role="region" aria-label="Быстрые действия" hidden>
         <div class="garland" aria-hidden="true">
@@ -76,12 +82,6 @@
         <div id="name-field" class="field" hidden><input id="q" type="search" placeholder="Имя или @username" aria-label="Найти чат" autocomplete="off"></div>
       </div>
       <div id="list"></div>
-    </div>
-    <div id="winter-dock" hidden>
-      <button id="winter-bubble" aria-haspopup="dialog" aria-controls="advent">
-        <span class="winter-art" aria-hidden="true"></span>
-        <span>Адвент<small id="winter-hint"></small></span>
-      </button>
     </div>
   </section>
 
@@ -240,6 +240,6 @@
   <div id="lightbox" role="dialog" aria-label="Просмотр фото" aria-modal="true" inert></div>
   <div id="toast" role="status" aria-live="polite"></div>
 </main>
-<script src="/static/app.js?v=magic2"></script>
+<script src="/static/app.js?v=magic3"></script>
 </body>
 </html>
